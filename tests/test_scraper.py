@@ -1,0 +1,178 @@
+import json
+
+import pytest
+
+import config
+from scraper import (
+    KIND_AGGREGATOR,
+    FetchError,
+    FetchResponse,
+    FixtureFetcher,
+    Scraper,
+    Source,
+    build_sources,
+    content_hash,
+    discover_event_links,
+    extract_jsonld_events,
+    html_to_text,
+    topics_from_text,
+)
+
+PAGE = """<html><head><title>T</title><script>var x=1;</script><style>.a{}</style></head><body>
+<header><nav><a href="/o-nas">O nas</a></nav></header>
+<main><article><header><h2>Webinar: AI w bankowości</h2></header>
+<p>12 listopada 2026, 10:00 CET</p><a href="/zapisy/ai">Zapisz się</a></article>
+<p>Licznik: 154 osób zapisanych</p></main>
+<footer>© 2026 ACME, <a href="/polityka">Polityka</a></footer></body></html>"""
+
+
+def test_html_to_text_removes_chrome_and_keeps_links():
+    text = html_to_text(PAGE, "https://acme.pl/wydarzenia/")
+    assert "Webinar: AI w bankowości" in text  # nagłówek wewnątrz <article> zostaje
+    assert "O nas" not in text and "Polityka" not in text and "var x" not in text
+    assert "[https://acme.pl/zapisy/ai]" in text
+
+
+def test_content_selector_and_link_selector():
+    text = html_to_text(PAGE, "https://acme.pl/", content_selector="article", link_selector="a[href*='/nie-ma/']")
+    assert "Licznik" not in text and "Zapisz się" in text and "[https://" not in text
+
+
+def test_hash_ignores_volatile_counters():
+    a = html_to_text(PAGE, "https://acme.pl/")
+    b = html_to_text(PAGE.replace("154 osób", "155 osób"), "https://acme.pl/")
+    c = html_to_text(PAGE.replace("10:00", "11:00"), "https://acme.pl/")
+    assert content_hash(a) == content_hash(b) != content_hash(c)
+
+
+def test_jsonld_events():
+    ld = {"@context": "https://schema.org", "@graph": [
+        {"@type": "Organization", "name": "ACME"},
+        {"@type": "ItemList", "itemListElement": [{"@type": "ListItem", "item": {
+            "@type": "EducationEvent", "name": "Cloud FinOps w praktyce", "startDate": "2026-11-12T10:00:00+01:00",
+            "url": "/e/finops", "organizer": {"name": "Chmura Sp. z o.o."},
+            "performer": [{"@type": "Person", "name": "Anna Nowak"}],
+            "offers": {"url": "https://bilety.pl/finops"}}}]},
+    ]}
+    html = f'<html><body><script type="application/ld+json">{json.dumps(ld)}</script>' \
+           '<script type="application/ld+json">{zepsuty</script></body></html>'
+    ev = extract_jsonld_events(html, "https://agg.pl/lista")
+    assert len(ev) == 1
+    e = ev[0]
+    assert e["tytul"] == "Cloud FinOps w praktyce" and e["prowadzacy"] == ["Anna Nowak"]
+    assert e["link_zapisy"] == "https://bilety.pl/finops" and e["link_zrodlo"] == "https://agg.pl/e/finops"
+    assert e["organizator"] == "Chmura Sp. z o.o."
+
+
+def test_topics_from_text():
+    assert topics_from_text("Cloud FinOps i sztuczna inteligencja", ["AI", "Cloud", "HR"]) == ["AI", "Cloud"]
+    assert topics_from_text("Kurs gotowania", config.TOPICS) == []
+    assert topics_from_text("Fintech Summit", ["Fintech"]) == ["Fintech"]  # własna branża
+
+
+def test_discover_event_links():
+    html = '<a href="/wydarzenia/">Wydarzenia</a><a href="https://inna.pl/webinar">X</a><a href="/kontakt">K</a>' \
+           '<a href="/blog">Nasze webinary</a>'
+    assert discover_event_links(html, "https://www.acme.pl/") == ["https://www.acme.pl/blog", "https://www.acme.pl/wydarzenia/"]
+    html2 = '<a href="/szkolenia/">Szkolenia</a><a href="/webinary/">Webinary</a>'
+    assert discover_event_links(html2, "https://acme.pl/", limit=1) == ["https://acme.pl/webinary/"]
+
+
+class FakeFetch:
+    def __init__(self, pages):
+        self.pages = pages
+        self.calls = []
+
+    def __call__(self, url):
+        self.calls.append(url)
+        v = self.pages.get(url, 404)
+        if isinstance(v, Exception):
+            raise v
+        if isinstance(v, int):
+            return FetchResponse(v, url, "")
+        return FetchResponse(200, url, v)
+
+
+def _scraper(pages):
+    fetch = FakeFetch(pages)
+    return Scraper(fetch=fetch, delay_s=0, sleep=lambda s: None), fetch
+
+
+SRC = Source(key="klient:ACME:https://acme.pl/", nazwa="ACME", url="https://acme.pl/", kind="klient", firma="ACME",
+             discover=True)
+
+
+def test_robots_disallow():
+    s, fetch = _scraper({"https://acme.pl/robots.txt": "User-agent: *\nDisallow: /", "https://acme.pl/": PAGE})
+    r = s.fetch_page(SRC)
+    assert not r.ok and "robots" in r.error and "https://acme.pl/" not in fetch.calls
+
+
+def test_robots_missing_allows_and_discovery():
+    home = '<main><a href="/wydarzenia/">Wydarzenia</a></main>'
+    s, fetch = _scraper({"https://acme.pl/": home, "https://acme.pl/wydarzenia/": PAGE})
+    results = s.scrape([SRC], previous_hash=lambda k: None)
+    assert [r.url for r in results] == ["https://acme.pl/", "https://acme.pl/wydarzenia/"]
+    assert results[1].hash_key == "klient:ACME:https://acme.pl/#https://acme.pl/wydarzenia/"
+    assert all(r.ok and r.changed for r in results)
+
+
+def test_unchanged_page_flagged():
+    s, _ = _scraper({"https://acme.pl/": PAGE})
+    src = Source(key="k", nazwa="ACME", url="https://acme.pl/", kind="klient")
+    first = s.scrape([src], previous_hash=lambda k: None)[0]
+    second = s.scrape([src], previous_hash=lambda k: first.content_hash)[0]
+    assert first.changed and not second.changed
+
+
+def test_retries_then_error_does_not_raise():
+    s, fetch = _scraper({"https://acme.pl/": FetchError("timeout")})
+    src = Source(key="k", nazwa="ACME", url="https://acme.pl/", kind="klient")
+    r = s.scrape([src], previous_hash=lambda k: None)[0]
+    assert not r.ok and "timeout" in r.error
+    assert fetch.calls.count("https://acme.pl/") == 1 + config.MAX_RETRIES
+
+
+def test_http_5xx_retried_and_reported():
+    s, fetch = _scraper({"https://acme.pl/": 503})
+    src = Source(key="k", nazwa="ACME", url="https://acme.pl/", kind="klient")
+    r = s.fetch_page(src)
+    assert not r.ok and r.http_status == 503 and fetch.calls.count("https://acme.pl/") == 3
+
+
+def test_linkedin_never_fetched():
+    s, fetch = _scraper({})
+    src = Source(key="k", nazwa="X", url="https://www.linkedin.com/company/x/", kind="klient")
+    r = s.fetch_page(src)
+    assert not r.ok and fetch.calls == []
+
+
+def test_build_sources_filters_clients_and_topics():
+    clients = [
+        {"nazwa": "ACME", "aktywny": True, "strony_www": ["https://acme.pl/", "https://linkedin.com/company/acme"]},
+        {"nazwa": "Uśpiony", "aktywny": False, "strony_www": ["https://off.pl/"]},
+    ]
+    settings = {config.SETTING_AGGREGATORS: ["Crossweb", "Eventbrite", "Meetup"], config.SETTING_TOPICS: ["AI", "Fintech"]}
+    srcs = build_sources(clients, settings)
+    names = [s.nazwa for s in srcs]
+    assert "ACME" in names and "Uśpiony" not in names and "Konferencje Bankowe" not in names
+    assert not any("linkedin" in s.url for s in srcs)
+    eb = [s for s in srcs if s.nazwa.startswith("Eventbrite")]
+    assert [s.url for s in eb] == ["https://www.eventbrite.pl/d/poland/sztuczna-inteligencja--events/",
+                                   "https://www.eventbrite.pl/d/poland/fintech--events/"]
+    meetup = next(s for s in srcs if s.nazwa == "Meetup (AI)")
+    assert "keywords=sztuczna+inteligencja" in meetup.url and meetup.kind == KIND_AGGREGATOR
+    only = build_sources(clients, settings, company="acme")
+    assert [s.nazwa for s in only] == ["ACME"]
+
+
+def test_fixture_fetcher(tmp_path):
+    (tmp_path / "a.html").write_text("<p>{{D+1|iso}}</p>", encoding="utf-8")
+    (tmp_path / "pages.json").write_text(json.dumps({"https://a.pl/": "a.html", "https://b.pl/*": "a.html",
+                                                     "https://c.pl/": "!timeout"}), encoding="utf-8")
+    f = FixtureFetcher(tmp_path)
+    assert f("https://a.pl/").status == 200 and "{{" not in f("https://a.pl/").html
+    assert f("https://b.pl/x?q=1").status == 200
+    assert f("https://zzz.pl/").status == 404
+    with pytest.raises(FetchError):
+        f("https://c.pl/")
