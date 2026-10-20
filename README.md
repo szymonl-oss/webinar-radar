@@ -21,11 +21,9 @@ scraper.py (scrapling) → processor.py (Claude Haiku → ekstrakcja, Claude Son
    W instalatorze zaznacz **„Add python.exe to PATH”**.
 2. Pobierz projekt (zielony przycisk *Code → Download ZIP* na GitHubie i rozpakuj, np. do
    `C:\Users\<Ty>\webinar-radar`) albo `git clone`.
-3. Otwórz **PowerShell** w tym katalogu (Shift + prawy klik w folderze → „Otwórz w terminalu”) i uruchom:
-   ```powershell
-   py install.py
-   ```
-   Instalator:
+3. **Dwuklik na `INSTALUJ.bat`** (albo w PowerShellu w tym katalogu: `py install.py`).
+   Po instalacji dashboard otworzy się sam. Ponowne uruchomienie `INSTALUJ.bat` jest bezpieczne
+   (np. po aktualizacji kodu — dociągnie zależności, nie nadpisze klucza ani bazy). Instalator:
    - tworzy `.venv` i instaluje zależności (`requirements.txt`, wersje przypięte),
    - kopiuje `.env.example` → `.env` i **prosi o wklejenie klucza API** (znaki nie są widoczne),
    - tworzy bazę `webinars.db`,
