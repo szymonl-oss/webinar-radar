@@ -115,6 +115,19 @@ Crossweb i Meetup jako agregatory są domyślnie wyłączone (Crossweb odrzuca a
 zabrania automatycznego wyszukiwania) — ich wydarzenia i tak przychodzą przez wyszukiwarkę internetową.
 W nagłówku dashboardu linia 🌐 pokazuje wynik ostatniego szukania, np. *„Internet: 9 nisz przeszukanych,
 54 wydarzeń znalezionych, 51 zapisanych”*.
+
+Zmiany w firmach i niszach obowiązują od następnego szukania. Dane startowe (`config.py → COMPANIES`,
+`TOPICS`, `DEFAULT_NICHE_KEYWORDS`, `DEFAULT_INDUSTRY_NICHES`) są wczytywane tylko raz — potem źródłem prawdy jest baza.
+
+**Kiedy wydarzenie jest „trafne”?** Gdy dotyczy **aktywnej niszy-tematu** (branża sama nie wystarcza)
+**lub** jedna z Twoich firm jest organizatorem, partnerem albo prelegentem. Nietrafne są w bazie, ale domyślnie ukryte
+(przełącznik „Pokaż też nietrafne”) i nie są oceniane przez model.
+
+**Licznik „X / 10”** liczy trafne wydarzenia **znalezione w bieżącym miesiącu kalendarzowym**
+(data pierwszego wykrycia, czas warszawski).
+
+---
+
 ## 4. Tryb `--dry-run` (demo bez internetu i kosztów)
 
 ```powershell
