@@ -1,19 +1,25 @@
 import json
+from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 
 import config
 from costs import UsageTracker
-from scraper import KIND_WEB
-from web_discovery import claude_searcher, discover_sources, parse_urls
+from database import Database
+from dates import WARSAW
+from processor import ExtractedEvent, Processor
+from web_discovery import claude_searcher, discover_events, parse_events
 from web_search import WebSearchError
 
 
-def _resp(text, stop="end_turn"):
-    return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], stop_reason=stop,
+def _resp(parts, stop="end_turn", searches=3):
+    if isinstance(parts, str):
+        parts = [parts]
+    content = [SimpleNamespace(type="server_tool_use")] + [SimpleNamespace(type="text", text=t) for t in parts]
+    return SimpleNamespace(content=content, stop_reason=stop,
                            usage=SimpleNamespace(input_tokens=8000, output_tokens=500,
-                                                 server_tool_use=SimpleNamespace(web_search_requests=3)))
+                                                 server_tool_use=SimpleNamespace(web_search_requests=searches)))
 
 
 class FakeClient:
@@ -27,110 +33,119 @@ class FakeClient:
         return self.responses.pop(0)
 
 
-EVENTS = [
-    {"url": "https://bank-it.pl/konferencja-2026/", "tytul": "IT w bankowości", "data": "2026-11-20"},
-    {"url": "https://bank-it.pl/konferencja-2026?utm_source=google", "tytul": "duplikat", "data": None},
-    {"url": "https://www.linkedin.com/events/123/", "tytul": "LinkedIn", "data": None},
-    {"url": "nie-url", "tytul": "zły", "data": None},
-    {"url": "https://www.facebook.com/events/1", "tytul": "FB", "data": None},
-    {"url": "https://www.meetup.com/fintech-warsaw/events/42/", "tytul": "Fintech meetup", "data": "2026-11-05"},
-]
+def ev(**kw):
+    base = {"firma": "Forum IT", "tytul": "Chmura w bankowości", "opis": "Webinar o chmurze w bankach.",
+            "data_raw": "20 listopada 2026", "godzina_raw": "10:00", "strefa_raw": None, "prowadzacy": ["Anna Nowak"],
+            "rola_firmy": "organizator", "tematyka": ["Bankowość", "Cloud"],
+            "link_zapisy": "https://www.linkedin.com/events/chmura-123/", "link_zrodlo": None}
+    base.update(kw)
+    return base
+
+
 BANK = {"nazwa": "Bankowość", "slowa_kluczowe": ["bank", "KNF"], "typ": config.NICHE_INDUSTRY, "aktywna": True}
+NICHES = [BANK, {"nazwa": "Cloud", "slowa_kluczowe": ["chmura"], "typ": config.NICHE_TOPIC, "aktywna": True}]
 
 
-def test_parse_urls_filters_and_dedupes():
-    urls = parse_urls("Znalezione:\n" + json.dumps(EVENTS))
-    assert urls == ["https://bank-it.pl/konferencja-2026/", "https://www.meetup.com/fintech-warsaw/events/42/"]
+# --- parsowanie ----------------------------------------------------------------------------------
+
+
+def test_parse_events_valid_and_cleans_fields():
+    raw = [ev(), ev(tytul=""), ev(tytul="Bez linku", link_zapisy="nie-url", rola_firmy="sponsor", prowadzacy=None),
+           "śmieć"]
+    events = parse_events("Wyniki:\n" + json.dumps(raw, ensure_ascii=False))
+    assert [e.tytul for e in events] == ["Chmura w bankowości", "Bez linku"]
+    assert events[0].link_zapisy.startswith("https://www.linkedin.com/events/")  # LinkedIn jako link — OK
+    assert events[1].link_zapisy is None and events[1].rola_firmy is None and events[1].prowadzacy == []
+
+
+def test_parse_events_split_by_citations():
+    text = json.dumps([ev()], ensure_ascii=False)
+    cut = text.index("bankowości")
+    events = claude_searcher(FakeClient([_resp([text[:cut], text[cut:]])]))(BANK, NICHES, UsageTracker())
+    assert events[0].tytul == "Chmura w bankowości"
+
+
+def test_parse_events_salvages_objects_from_broken_list():
+    good = json.dumps(ev(tytul='Webinar "AI" {beta}'), ensure_ascii=False)
+    text = f'Znalazłem [{good}, {{"tytul": "ucięte...'
+    events = parse_events(text)
+    assert [e.tytul for e in events] == ['Webinar "AI" {beta}']
     with pytest.raises(WebSearchError):
-        parse_urls("brak wyników")
+        parse_events("Nic nie znalazłem.")
 
 
 def test_claude_searcher_prompt_and_cost():
-    client = FakeClient([_resp(json.dumps(EVENTS))])
+    client = FakeClient([_resp(json.dumps([ev()], ensure_ascii=False))])
     tracker = UsageTracker()
-    urls = claude_searcher(client)(BANK, tracker)
-    assert len(urls) == 2
+    events = claude_searcher(client)(BANK, NICHES, tracker)
+    assert len(events) == 1
     call = client.calls[0]
-    assert call["tools"][0]["type"] == "web_search_20260209"
-    assert call["tools"][0]["max_uses"] == config.WEB_SEARCH_MAX_SEARCHES
+    assert call["tools"][0] == {"type": "web_search_20260209", "name": "web_search",
+                                "max_uses": config.WEB_SEARCH_MAX_SEARCHES}
     prompt = call["messages"][0]["content"]
-    assert "Nisza: Bankowość" in prompt and "KNF" in prompt and "branża klientów" in prompt
+    assert "Nisza: Bankowość" in prompt and "KNF" in prompt and "branża klientów" in prompt and "Cloud" in prompt
+    assert "site:linkedin.com/events" in call["system"]
     assert tracker.calls == 1 and tracker.searches == 3
     assert tracker.cost == pytest.approx(8000 * 2e-6 + 500 * 1e-5 + 0.03)
 
 
-def test_discover_sources_dedupes_across_niches_and_reports_errors():
-    def searcher(niche, tracker):
+# --- discover_events ------------------------------------------------------------------------------
+
+
+def test_discover_events_collects_and_reports_errors():
+    def searcher(niche, all_niches, tracker):
         if niche["nazwa"] == "Zepsuta":
             raise WebSearchError("timeout")
-        return ["https://a.pl/e1", "https://a.pl/e1/?utm_source=x", "https://b.pl/e2"]
+        return [ExtractedEvent.model_validate(ev(tytul=f"{niche['nazwa']} webinar"))]
 
-    niches = [{"nazwa": "AI"}, {"nazwa": "Zepsuta"}, {"nazwa": "Cloud"}]
-    res = discover_sources(niches, UsageTracker(), searcher)
-    assert [s.url for s in res.sources] == ["https://a.pl/e1", "https://b.pl/e2"]
-    assert all(s.kind == KIND_WEB and s.nazwa == "Internet (AI)" for s in res.sources)
-    assert res.sources[0].key == "internet:https://a.pl/e1"
-    assert res.errors == ["Wyszukiwarka (nisza Zepsuta): timeout"]
+    res = discover_events([{"nazwa": "AI"}, {"nazwa": "Zepsuta"}, {"nazwa": "Cloud"}], NICHES, UsageTracker(), searcher)
+    assert [(n, e.tytul) for n, e in res.events] == [("AI", "AI webinar"), ("Cloud", "Cloud webinar")]
+    assert res.searched == 2 and res.errors == ["Wyszukiwarka (nisza Zepsuta): timeout"]
 
 
-def test_discover_sources_respects_run_limit(monkeypatch):
-    monkeypatch.setattr(config, "WEB_SEARCH_MAX_URLS_PER_RUN", 3)
-    res = discover_sources([{"nazwa": "A"}, {"nazwa": "B"}], UsageTracker(),
-                           lambda n, t: [f"https://{n['nazwa'].lower()}.pl/{i}" for i in range(5)])
-    assert len(res.sources) == 3
-
-
-def test_budget_stops_discovery():
+def test_discover_events_run_limit_and_budget(monkeypatch):
+    monkeypatch.setattr(config, "WEB_SEARCH_MAX_EVENTS_PER_RUN", 3)
+    many = [ExtractedEvent.model_validate(ev(tytul=f"W{i}")) for i in range(5)]
+    res = discover_events([{"nazwa": "A"}, {"nazwa": "B"}], NICHES, UsageTracker(), lambda n, a, t: many)
+    assert len(res.events) == 3
     tracker = UsageTracker(max_calls=1)
 
-    def searcher(niche, tr):
+    def searcher(niche, all_niches, tr):
         tr.reserve()
-        return [f"https://{niche['nazwa']}.pl/x"]
+        return many[:1]
 
-    res = discover_sources([{"nazwa": "a"}, {"nazwa": "b"}], tracker, searcher)
-    assert len(res.sources) == 1 and "limit" in res.errors[0]
-
-
-def test_robots_prefilter_and_skip_domains():
-    urls = ["https://zly.pl/a", "https://czesciowo.pl/b", "https://dobry.pl/c", "https://pominiety.pl/d"]
-    res = discover_sources(
-        [{"nazwa": "AI"}], UsageTracker(), lambda n, t: urls,
-        is_allowed=lambda u: "dobry" in u, site_blocked=lambda u: "zly" in u, skip_domains=["pominiety.pl"],
-    )
-    assert [s.url for s in res.sources] == ["https://dobry.pl/c"]
-    assert res.robots_skipped == ["https://zly.pl/a", "https://czesciowo.pl/b", "https://pominiety.pl/d"]
-    assert res.blocked_domains == ["zly.pl"]
+    res = discover_events([{"nazwa": "a"}, {"nazwa": "b"}], NICHES, tracker, searcher)
+    assert len(res.events) == 1 and "limit" in res.errors[0]
 
 
-def test_skip_domains_go_into_prompt():
-    client = FakeClient([_resp("[]")])
-    claude_searcher(client, skip_domains=["zoom.us", "sap.com"])(BANK, UsageTracker())
-    assert "Pomiń te domeny" in client.calls[0]["messages"][0]["content"] and "zoom.us" in client.calls[0]["messages"][0]["content"]
+# --- zapis wydarzeń z internetu -------------------------------------------------------------------
 
 
-def _blocks_resp(parts, stop="end_turn"):
-    content = [SimpleNamespace(type="server_tool_use")] + [SimpleNamespace(type="text", text=t) for t in parts]
-    return SimpleNamespace(content=content, stop_reason=stop,
-                           usage=SimpleNamespace(input_tokens=100, output_tokens=10,
-                                                 server_tool_use=SimpleNamespace(web_search_requests=1)))
+class NoLLM:
+    def extract(self, page, niches):
+        raise AssertionError("wydarzenia z internetu nie idą do ekstrakcji")
+
+    def score(self, events):
+        return []
 
 
-def test_json_split_by_citations_inside_strings():
-    # odpowiedź z cytowaniami przychodzi w kawałkach, także w środku tytułu
-    parts = ['Na podstawie wyszukiwania [1]: [{"url": "https://bank-it.pl/konf/", "tytul": "IT w ',
-             'bankowości 2026", "data": "2026-11-20"}, {"url": "https://ai.pl/w/", "tytul": "AI", "data": null}]']
-    urls = claude_searcher(FakeClient([_blocks_resp(parts)]))(BANK, UsageTracker())
-    assert urls == ["https://bank-it.pl/konf/", "https://ai.pl/w/"]
-
-
-def test_broken_json_falls_back_to_urls_in_text():
-    text = ('Znalazłem: [{"url": "https://a.pl/webinar-1/", "tytul": "A" ... '
-            'oraz https://b.pl/event?id=2. Także (https://www.linkedin.com/events/9)')
-    assert parse_urls(text) == ["https://a.pl/webinar-1/", "https://b.pl/event?id=2"]
-
-
-def test_truncated_response_still_yields_urls():
-    resp = _blocks_resp(['[{"url": "https://a.pl/x/", "tytul": "A"}, {"url": "https://b.pl/y/", "tyt'],
-                        stop="max_tokens")
-    urls = claude_searcher(FakeClient([resp]))(BANK, UsageTracker())
-    assert urls == ["https://a.pl/x/", "https://b.pl/y/"]
+def test_add_web_events_relevance_and_past(db_path):
+    db = Database(db_path, seed=False)
+    proc = Processor(db, NoLLM(), UsageTracker(), run_id=1, now=datetime(2026, 10, 20, 9, tzinfo=WARSAW))
+    items = [
+        ("Bankowość", ExtractedEvent.model_validate(ev())),  # branża + Cloud → trafne
+        ("Bankowość", ExtractedEvent.model_validate(ev(tytul="Kredyty hipoteczne 2027", opis="Dla klientów.",
+                                                       tematyka=["Bankowość"], link_zapisy="https://b.pl/k"))),
+        ("HR", ExtractedEvent.model_validate(ev(tytul="Social media dla e-commerce", opis="Marketing.", tematyka=[],
+                                                 link_zapisy="https://www.facebook.com/events/1/"))),
+        ("Cloud", ExtractedEvent.model_validate(ev(tytul="Stare", data_raw="1 października 2026",
+                                                   link_zapisy="https://c.pl/old"))),
+    ]
+    assert proc.add_web_events(items) == 3 and proc.stats.nowe == 3
+    by_title = {e["tytul"]: e for e in db.list_events()}
+    assert set(by_title) == {"Chmura w bankowości", "Kredyty hipoteczne 2027", "Social media dla e-commerce"}
+    assert by_title["Chmura w bankowości"]["trafne"] == 1
+    assert by_title["Kredyty hipoteczne 2027"]["trafne"] == 0  # branża bez technologii
+    assert by_title["Social media dla e-commerce"]["trafne"] == 0  # nisza szukania nie jest doklejana
+    assert by_title["Chmura w bankowości"]["data_start"].startswith("2026-11-20T10:00")
+    db.close()

@@ -139,7 +139,7 @@ JSON_EVENT_FIELDS = ("prowadzacy", "tematyka", "zrodla")
 _SEEDED_KEY = "_seeded_clients"
 _NICHES_MIGRATED_KEY = "_niches_migrated"
 # Kolumny dodane po pierwszym wydaniu — ALTER TABLE dla istniejących baz.
-_INDUSTRY_NICHES_KEY = "_niches_industry_v1"
+_INDUSTRY_NICHES_KEY = "_niches_industry_v2"  # v2: + Energetyka
 _RETIRED_AGGREGATORS_KEY = "_aggregators_retired_v1"
 _ADDED_COLUMNS = {
     "runs": {"zakres": "TEXT NOT NULL DEFAULT 'pełny'"},

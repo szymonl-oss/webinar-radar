@@ -151,6 +151,8 @@ INDUSTRIES = [{"nazwa": k, "slowa_kluczowe": v, "typ": config.NICHE_INDUSTRY}
         ("Ryzyko kredytowe w bankach spółdzielczych", ["Bankowość"]),
         ("Open Banking i PSD2 w praktyce", ["Bankowość"]),
         ("Digital Banking Summit", ["Bankowość"]),
+        ("Cyfryzacja sieci w energetyce i magazynach energii", ["Energetyka"]),
+        ("OZE i smart grid w praktyce", ["Energetyka"]),
         ("Polish market entry", []),
         ("Bankiet firmowy", []),
     ],

@@ -285,13 +285,6 @@ class Scraper:
         rp = self._robots_for(url)
         return rp is not None and rp.can_fetch(url, self._agent(url))
 
-    def site_blocked(self, url: str) -> bool:
-        """Czy robots.txt zabrania nam całej strony (ścieżka „/”) — wtedy domenę warto pomijać w wyszukiwaniu."""
-        parsed = urlparse(url)
-        root = f"{parsed.scheme}://{parsed.netloc}/"
-        rp = self._robots_for(root)
-        return rp is not None and not rp.can_fetch(root, self._agent(root))
-
     def _blocked_reason(self, url: str) -> str:
         parsed = urlparse(url)
         origin = f"{parsed.scheme}://{parsed.netloc}"

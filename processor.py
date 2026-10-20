@@ -544,13 +544,41 @@ class Processor:
         self.stats.zmienione = len(self._changed_ids - self._new_ids)
         return self.stats
 
+    def add_web_events(self, items: list[tuple[str, ExtractedEvent]]) -> int:
+        """Zapisuje wydarzenia znalezione wyszukiwarką internetową (bez pobierania stron).
+
+        Tematyka = tagi modelu + dopasowanie słów kluczowych (nisza, dla której szukaliśmy, nie jest doklejana
+        z automatu — nietrafny wynik wyszukiwania nie może przez to stać się trafny).
+        Wydarzenia, które już się odbyły, są pomijane. Zwraca liczbę zapisanych (nowych lub scalonych).
+        """
+        today = self.now.date()
+        saved = 0
+        for niche_name, cand in items:
+            tags = filter_topics(cand.tematyka, self.all_topics)
+            tags += niches_from_text(f"{cand.tytul} {cand.opis or ''}", self.niches)
+            cand = cand.model_copy(update={"tematyka": list(dict.fromkeys(tags))})
+            url = cand.link_zrodlo or cand.link_zapisy or ""
+            source = Source(key=f"{KIND_WEB}:{niche_name}", nazwa=f"Internet ({niche_name})", url=url, kind=KIND_WEB)
+            page = PageResult(source, url, True)
+            start, _, _ = parse_event_datetime(cand.data_raw, cand.godzina_raw, cand.strefa_raw, self.now)
+            if start is not None and start.date() < today:
+                continue
+            try:
+                self.upsert(cand, page)
+                saved += 1
+            except Exception as exc:
+                log.warning("Nie zapisano wydarzenia z internetu %r: %s", cand.tytul, exc)
+        self.stats.nowe = len(self._new_ids)
+        self.stats.zmienione = len(self._changed_ids - self._new_ids)
+        return saved
+
     def build_record(self, cand: ExtractedEvent, page: PageResult) -> dict[str, Any]:
         """Kandydat z modelu/JSON-LD → rekord bazy (daty w kodzie, trafność, klucze)."""
         src = page.source
         firma = (cand.firma or "").strip() or (src.firma if src.kind == KIND_CLIENT else None)
         data_start, godzina_znana, strefa_zalozona = parse_event_datetime(
             cand.data_raw, cand.godzina_raw, cand.strefa_raw, self.now)
-        link_zrodlo = cand.link_zrodlo or page.url
+        link_zrodlo = cand.link_zrodlo or page.url or None
         record: dict[str, Any] = {
             "firma": firma,
             "tytul": cand.tytul.strip()[:300],
@@ -566,7 +594,7 @@ class Processor:
             "tematyka": filter_topics(cand.tematyka, self.all_topics),
             "link_zapisy": (cand.link_zapisy or "").strip() or None,
             "link_zrodlo": link_zrodlo,
-            "zrodla": list(dict.fromkeys([link_zrodlo, page.url])),
+            "zrodla": [u for u in dict.fromkeys([link_zrodlo, page.url]) if u],
         }
         record["dedup_key"] = make_dedup_key(record["link_zapisy"], firma, record["tytul"], data_start)
         record["title_key"] = make_title_key(record["tytul"], data_start)

@@ -1,145 +1,177 @@
-"""Szukanie webinarów w całym internecie: wyszukiwarka Claude zwraca adresy stron wydarzeń dla każdej niszy,
-a strony pobiera i czyta `scraper.py` (scrapling, z respektowaniem robots.txt).
+"""Szukanie webinarów w całym internecie (także publiczne LinkedIn Events, Facebook Events, Meetup, Eventbrite,
+Crossweb, ClickMeeting i strony organizatorów) przez wyszukiwarkę Claude.
+
+Wyszukiwarka zwraca od razu GOTOWE wydarzenia (tytuł, termin, organizator, prelegenci, link) — nie pobieramy
+tych stron sami, więc wynik nie zależy od tego, czy strona wpuszcza boty, ani od JavaScriptu.
+LinkedIna i Facebooka nie scrapujemy: zapisujemy tylko dane z wyników wyszukiwania i link do otwarcia.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import urlparse
+
+from pydantic import ValidationError
 
 import config
 from costs import BudgetExceeded, UsageTracker
 from dates import now_warsaw
-from processor import canonical_url
-from scraper import BLOCKED_DOMAINS, KIND_WEB, Source
+from processor import ExtractedEvent, canonical_url, niche_hints
+from scraper import render_fixture
 from web_search import WebSearchError, extract_json, run_web_search
 
 log = logging.getLogger("webinar_radar.web_discovery")
 
 DISCOVERY_SYSTEM = """\
-Szukasz w internecie NADCHODZĄCYCH wydarzeń (webinary, konferencje, meetupy, eventy online i w Polsce) dla działu
-New Business firmy IT. Użyj wyszukiwarki (po polsku i po angielsku). Zwracaj tylko konkretne strony pojedynczych
-wydarzeń (strona organizatora albo strona rejestracji), z terminem w podanym okresie. Pomiń: nagrania archiwalne,
-artykuły, listy wyników wyszukiwania, LinkedIn, Facebook. Nie zgaduj adresów, których nie widziałeś w wynikach.
+Jesteś researcherem działu New Business firmy IT. Szukasz w internecie NADCHODZĄCYCH wydarzeń z branży IT:
+webinarów, konferencji, meetupów, eventów online i w Polsce — dla podanej niszy.
 
-Odpowiedz na końcu WYŁĄCZNIE listą JSON (bez komentarza):
-[{"url": "https://...", "tytul": "...", "data": "RRRR-MM-DD lub null"}]
+Jak szukać (użyj kilku różnych zapytań, po polsku i po angielsku):
+- ogólnie, np. „webinar <nisza> <miesiąc> <rok>”, „konferencja <nisza> <rok> Polska”,
+- w serwisach z wydarzeniami, np. „site:linkedin.com/events <nisza>”, „site:crossweb.pl <nisza>”,
+  „site:eventbrite.pl <nisza>”, „site:meetup.com <nisza> Warszawa”, „site:clickmeeting.com <nisza>”,
+- na stronach organizatorów, dostawców technologii, izb i stowarzyszeń branżowych.
+
+Zasady:
+- Tylko wydarzenia z terminem w podanym okresie (nie nagrania, nie artykuły, nie oferty pracy).
+- Każde wydarzenie osobno, z danymi z wyników wyszukiwania. Nie wymyślaj — brak danych = null / pusta lista.
+- data_raw, godzina_raw, strefa_raw: dokładnie jak w źródle (np. „12 listopada 2026”, „10:00”, „CET”).
+- link_zapisy: strona wydarzenia lub rejestracji (może być LinkedIn Events / Facebook / Meetup);
+  link_zrodlo: strona, na której znalazłeś informację.
+- tematyka: nazwy nisz z listy poniżej, które pasują (dla wydarzeń technologicznych dodaj też temat technologii).
+- rola_firmy: rola organizatora („organizator”).
+
+Odpowiedz na końcu WYŁĄCZNIE listą JSON (bez komentarza przed i po):
+[{"firma": "organizator", "tytul": "...", "opis": "1–2 zdania", "data_raw": "...", "godzina_raw": "...",
+  "strefa_raw": null, "prowadzacy": ["Imię Nazwisko (Firma)"], "rola_firmy": "organizator",
+  "tematyka": ["..."], "link_zapisy": "https://...", "link_zrodlo": "https://..."}]
 """
+
+_FIELDS = list(ExtractedEvent.model_fields)
 
 
 @dataclass
 class DiscoveryResult:
-    sources: list[Source] = field(default_factory=list)
+    events: list[tuple[str, ExtractedEvent]] = field(default_factory=list)  # (nazwa niszy, wydarzenie)
     errors: list[str] = field(default_factory=list)
-    robots_skipped: list[str] = field(default_factory=list)  # adresy pominięte, bo robots.txt zabrania
-    blocked_domains: list[str] = field(default_factory=list)  # domeny blokujące całą stronę (do zapamiętania)
+    searched: int = 0
 
 
-def domain_of(url: str) -> str:
-    return urlparse(url).netloc.lower().removeprefix("www.")
-
-
-def _prompt(niche: dict[str, Any], today: date, skip_domains: list[str] | None = None) -> str:
+def _prompt(niche: dict[str, Any], all_niches: list[dict[str, Any]], today: date) -> str:
     kws = [k for k in niche.get("slowa_kluczowe") or [] if k.lower() != niche["nazwa"].lower()][:8]
     until = today + timedelta(days=config.WEB_SEARCH_HORIZON_DAYS)
     lines = [f"Nisza: {niche['nazwa']}"]
     if kws:
         lines.append(f"Słowa kluczowe: {', '.join(kws)}")
     if niche.get("typ") == config.NICHE_INDUSTRY:
-        lines.append("To branża klientów — szukaj wydarzeń o technologii/IT/cyfryzacji w tej branży.")
-    lines.append(f"Okres: od {today.isoformat()} do {until.isoformat()}. Rynek: Polska lub online.")
-    lines.append(f"Podaj maksymalnie {config.WEB_SEARCH_MAX_URLS_PER_NICHE} wydarzeń.")
-    if skip_domains:
-        lines.append("Pomiń te domeny (nie pozwalają na automatyczne pobieranie): " + ", ".join(skip_domains[:40]))
+        lines.append("To branża klientów — szukaj wydarzeń o technologii, IT, cyfryzacji, AI, danych, chmurze "
+                     "i cyberbezpieczeństwie w tej branży.")
+    lines.append(f"Okres: od {today.isoformat()} do {until.isoformat()}. Rynek: Polska lub online (PL/EN).")
+    lines.append(f"Podaj do {config.WEB_SEARCH_MAX_EVENTS_PER_NICHE} wydarzeń.")
+    lines.append("Lista nisz do pola tematyka:\n" + niche_hints(all_niches, per_niche=3))
     return "\n".join(lines)
 
 
-def _valid_url(url: Any) -> str | None:
-    if not isinstance(url, str) or not canonical_url(url):
-        return None
-    host = urlparse(url).netloc.lower()
-    if any(d in host for d in BLOCKED_DOMAINS + ("facebook.com",)):
-        return None
-    return url.strip()
+def _iter_json_objects(text: str) -> list[dict[str, Any]]:
+    """Ratunkowo: pojedyncze obiekty {...} z uszkodzonej listy JSON."""
+    out, depth, start, in_str, esc = [], 0, None, False, False
+    for i, ch in enumerate(text):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+            start = i if depth == 1 else start
+        elif ch == "}" and depth:
+            depth -= 1
+            if depth == 0 and start is not None:
+                try:
+                    out.append(json.loads(text[start : i + 1], strict=False))
+                except json.JSONDecodeError:
+                    pass
+    return out
 
 
-_URL_RE = re.compile(r"https?://[^\s\"'<>\)\]\}]+")
-
-
-def parse_urls(text: str) -> list[str]:
-    """Adresy z odpowiedzi modelu: lista JSON, a gdy JSON jest uszkodzony — wszystkie adresy z tekstu.
-    Niepoprawne i zablokowane domeny pomijane."""
+def parse_events(text: str) -> list[ExtractedEvent]:
+    """Wydarzenia z odpowiedzi modelu (lista JSON; przy uszkodzonym JSON — pojedyncze poprawne obiekty)."""
     try:
         data = extract_json(text, "[")
-        if not isinstance(data, list):
-            raise WebSearchError("Oczekiwano listy wydarzeń")
-        candidates = [item.get("url") if isinstance(item, dict) else item for item in data]
+        items = data if isinstance(data, list) else []
     except WebSearchError:
-        candidates = [u.rstrip(".,;:") for u in _URL_RE.findall(text)]
-        if not candidates:
+        items = _iter_json_objects(text)
+        if not items:
             raise
-        log.info("Odpowiedź bez poprawnego JSON — biorę %d adresów z tekstu", len(candidates))
-    urls: list[str] = []
-    for item in candidates:
-        url = _valid_url(item)
-        if url and canonical_url(url) not in {canonical_url(u) for u in urls}:
-            urls.append(url)
-    return urls[: config.WEB_SEARCH_MAX_URLS_PER_NICHE]
+    events: list[ExtractedEvent] = []
+    for item in items:
+        if not isinstance(item, dict) or not str(item.get("tytul") or "").strip():
+            continue
+        item = {k: item.get(k) for k in _FIELDS}
+        item["prowadzacy"] = [str(p) for p in item.get("prowadzacy") or [] if p]
+        item["tematyka"] = [str(t) for t in item.get("tematyka") or [] if t]
+        if item.get("rola_firmy") not in config.ROLES:
+            item["rola_firmy"] = None
+        for key in ("link_zapisy", "link_zrodlo"):
+            if item.get(key) and not canonical_url(str(item[key])):
+                item[key] = None
+        try:
+            events.append(ExtractedEvent.model_validate(item))
+        except ValidationError as exc:
+            log.info("Pomijam niepoprawne wydarzenie z wyszukiwarki: %s", exc)
+    return events[: config.WEB_SEARCH_MAX_EVENTS_PER_NICHE]
 
 
-Searcher = Callable[[dict[str, Any], UsageTracker], list[str]]
+Searcher = Callable[[dict[str, Any], list[dict[str, Any]], UsageTracker], list[ExtractedEvent]]
 
 
-def claude_searcher(client: Any = None, skip_domains: list[str] | None = None) -> Searcher:
+def claude_searcher(client: Any = None) -> Searcher:
     """Wyszukiwanie przez Claude + web search (koszt doliczany do trackera przebiegu)."""
 
-    def search(niche: dict[str, Any], tracker: UsageTracker) -> list[str]:
-        text = run_web_search(DISCOVERY_SYSTEM, _prompt(niche, now_warsaw().date(), skip_domains), tracker,
+    def search(niche: dict[str, Any], all_niches: list[dict[str, Any]], tracker: UsageTracker) -> list[ExtractedEvent]:
+        text = run_web_search(DISCOVERY_SYSTEM, _prompt(niche, all_niches, now_warsaw().date()), tracker,
                               client=client, max_searches=config.WEB_SEARCH_MAX_SEARCHES)
-        return parse_urls(text)
+        return parse_events(text)
 
     return search
 
 
 def fixture_searcher(fixtures_dir: Path = config.FIXTURES_DIR) -> Searcher:
-    """`--dry-run`: adresy z tests/fixtures/web_search.json (bez internetu i kosztów)."""
+    """`--dry-run`: wydarzenia z tests/fixtures/web_search.json (bez internetu i kosztów)."""
     path = Path(fixtures_dir) / "web_search.json"
-    data: dict[str, list[str]] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    data: dict[str, Any] = json.loads(render_fixture(path.read_text(encoding="utf-8"))) if path.exists() else {}
 
-    def search(niche: dict[str, Any], tracker: UsageTracker) -> list[str]:
+    def search(niche: dict[str, Any], all_niches: list[dict[str, Any]], tracker: UsageTracker) -> list[ExtractedEvent]:
         tracker.reserve()
         tracker.record(config.MODEL_FINDER, None)
-        return data.get(niche["nazwa"], [])
+        answer = data.get(niche["nazwa"], [])
+        if answer == "ERROR":
+            raise WebSearchError("symulowany błąd wyszukiwarki")
+        return parse_events(json.dumps(answer, ensure_ascii=False))
 
     return search
 
 
-def discover_sources(niches: list[dict[str, Any]], tracker: UsageTracker, searcher: Searcher,
-                     on_progress: Callable[[int, int, str], None] | None = None,
-                     is_allowed: Callable[[str], bool] | None = None,
-                     site_blocked: Callable[[str], bool] | None = None,
-                     skip_domains: list[str] | None = None) -> DiscoveryResult:
-    """Źródła „Internet (nisza)” dla podanych nisz; wspólny limit adresów na przebieg, bez duplikatów.
-
-    `is_allowed` (robots.txt) odsiewa adresy od razu — zablokowane nie są pobierane ani zgłaszane jako błąd;
-    domeny blokujące całą stronę trafiają do `blocked_domains`, żeby wyszukiwarka je potem pomijała.
-    """
+def discover_events(niches: list[dict[str, Any]], all_niches: list[dict[str, Any]], tracker: UsageTracker,
+                    searcher: Searcher, on_progress: Callable[[int, int, str], None] | None = None) -> DiscoveryResult:
+    """Wydarzenia z internetu dla podanych nisz (wspólny limit na przebieg)."""
     result = DiscoveryResult()
-    seen: set[str] = set()
-    skip = set(skip_domains or [])
     for i, niche in enumerate(niches):
         if on_progress:
             on_progress(i, len(niches), niche["nazwa"])
-        if len(result.sources) >= config.WEB_SEARCH_MAX_URLS_PER_RUN:
+        if len(result.events) >= config.WEB_SEARCH_MAX_EVENTS_PER_RUN:
             break
         try:
-            urls = searcher(niche, tracker)
+            found = searcher(niche, all_niches, tracker)
         except BudgetExceeded as exc:
             result.errors.append(f"Wyszukiwarka: {exc}")
             break
@@ -147,22 +179,8 @@ def discover_sources(niches: list[dict[str, Any]], tracker: UsageTracker, search
             result.errors.append(f"Wyszukiwarka (nisza {niche['nazwa']}): {exc}")
             log.warning("Wyszukiwanie dla niszy %s nie powiodło się: %s", niche["nazwa"], exc)
             continue
-        for url in urls:
-            canon = canonical_url(url)
-            if not canon or canon in seen or len(result.sources) >= config.WEB_SEARCH_MAX_URLS_PER_RUN:
-                continue
-            seen.add(canon)
-            if domain_of(url) in skip:
-                result.robots_skipped.append(url)
-                continue
-            if is_allowed is not None and not is_allowed(url):
-                result.robots_skipped.append(url)
-                if site_blocked is not None and site_blocked(url):
-                    skip.add(domain_of(url))
-                    result.blocked_domains.append(domain_of(url))
-                continue
-            result.sources.append(Source(
-                key=f"{KIND_WEB}:{canon}", nazwa=f"Internet ({niche['nazwa']})", url=url, kind=KIND_WEB,
-            ))
-        log.info("Internet (%s): %d adresów", niche["nazwa"], len(urls))
+        result.searched += 1
+        room = config.WEB_SEARCH_MAX_EVENTS_PER_RUN - len(result.events)
+        result.events.extend((niche["nazwa"], ev) for ev in found[:room])
+        log.info("Internet (%s): %d wydarzeń", niche["nazwa"], len(found))
     return result

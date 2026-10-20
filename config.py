@@ -120,6 +120,8 @@ DEFAULT_INDUSTRY_NICHES: dict[str, list[str]] = {
                       "underwriting", "reasekuracja", "Solvency", "IDD"],
     "Bankowość": ["bankowość", "bank", "banków", "bankach", "kredyty", "open banking", "digital banking",
                   "mobile banking", "PSD2", "KNF", "BLIK"],
+    "Energetyka": ["energetyka", "energetyczny", "energia", "OZE", "fotowoltaika", "smart grid", "magazyny energii",
+                   "elektrownia", "ciepłownictwo", "dystrybucja energii", "URE"],
 }
 
 DEFAULT_NICHE_KEYWORDS: dict[str, list[str]] = {
@@ -225,11 +227,11 @@ MODEL_FINDER = "claude-sonnet-5-5"
 EFFORT_FINDER = "low"
 MAX_TOKENS_FINDER = 16000  # z zapasem na myślenie modelu i kilka wyszukiwań
 FINDER_MAX_SEARCHES = 3
-# Szukanie webinarów w całym internecie (na każdą aktywną niszę w przebiegu): wyszukiwarka zwraca adresy
-# stron wydarzeń, a strony pobiera scrapling. Koszt ok. $0.05–0.10 na niszę za przebieg.
-WEB_SEARCH_MAX_SEARCHES = 3
-WEB_SEARCH_MAX_URLS_PER_NICHE = 8
-WEB_SEARCH_MAX_URLS_PER_RUN = 60
+# Szukanie webinarów w całym internecie (na każdą aktywną niszę w przebiegu): wyszukiwarka Claude zwraca gotowe
+# wydarzenia (także z publicznych LinkedIn/Facebook Events, Meetup, Eventbrite). Koszt ok. $0.05–0.15 na niszę.
+WEB_SEARCH_MAX_SEARCHES = 4
+WEB_SEARCH_MAX_EVENTS_PER_NICHE = 10
+WEB_SEARCH_MAX_EVENTS_PER_RUN = 120
 WEB_SEARCH_HORIZON_DAYS = 60
 MAX_API_CALLS_PER_RUN = 150
 SCORE_BATCH_SIZE = 10
@@ -245,7 +247,7 @@ USER_AGENT = "WebinarRadar/1.0"
 # Nazwa bota dopasowywana do grup „User-agent:” w robots.txt (tylko token produktu, nie cały nagłówek —
 # inaczej słowa z opisu mogłyby przypadkiem pasować do reguł innych botów).
 ROBOTS_AGENT_TOKEN = "WebinarRadar"
-ROBOTS_BLOCKED_DOMAINS_MAX = 200  # ile domen zablokowanych przez robots.txt pamiętać dla wyszukiwarki
+
 REQUEST_TIMEOUT_S = 20
 MAX_RETRIES = 2
 REQUEST_DELAY_S = 2.0

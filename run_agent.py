@@ -26,14 +26,13 @@ from database import Database
 from dates import last_due_time, next_run_time, now_warsaw
 from processor import ClaudeLLM, FixtureLLM, Processor
 from scraper import FixtureFetcher, Scraper, build_sources
-from web_discovery import claude_searcher, discover_sources, fixture_searcher
+from web_discovery import DiscoveryResult, claude_searcher, discover_events, fixture_searcher
 
 log = logging.getLogger("webinar_radar")
 
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_LOCKED = 2
-ROBOTS_BLOCKED_KEY = "_robots_blocked_domains"  # domeny blokujące boty — wyszukiwarka je pomija
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -207,37 +206,24 @@ def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None
     scraper = Scraper(fetch=FixtureFetcher(), delay_s=0, sleep=lambda s: None) if dry_run else Scraper()
     tracker = UsageTracker()
     web_errors: list[str] = []
-    web_note: str | None = None
+    web_found: DiscoveryResult | None = None
     if not company and settings.get(config.SETTING_WEB_SEARCH, True):
         web_niches = [n for n in niches if (n["nazwa"].lower() == niche.lower() if niche else n["aktywna"])]
 
         def web_progress(i: int, n: int, name: str) -> None:
-            db.update_run_progress(run_id, f"Szukanie w internecie: {name} ({i + 1}/{n})", 0.02 + 0.08 * i / max(n, 1))
+            db.update_run_progress(run_id, f"Szukanie w internecie: {name} ({i + 1}/{n})", 0.02 + 0.28 * i / max(n, 1))
 
-        skip_domains = list(db.get_setting(ROBOTS_BLOCKED_KEY) or [])
-        searcher = fixture_searcher() if dry_run else claude_searcher(skip_domains=skip_domains)
-        found = discover_sources(web_niches, tracker, searcher, on_progress=web_progress,
-                                 is_allowed=scraper.allowed, site_blocked=scraper.site_blocked,
-                                 skip_domains=skip_domains)
-        known = {s.url for s in sources}
-        sources += [s for s in found.sources if s.url not in known]
-        web_errors = found.errors
+        searcher = fixture_searcher() if dry_run else claude_searcher()
+        web_found = discover_events(web_niches, db.list_niches(), tracker, searcher, on_progress=web_progress)
+        web_errors = web_found.errors
         for err in web_errors:
             db.record_source_status(run_id, "Wyszukiwarka internetowa", None, False, komunikat=err)
-        if found.blocked_domains:
-            remembered = list(dict.fromkeys(found.blocked_domains + skip_domains))[: config.ROBOTS_BLOCKED_DOMAINS_MAX]
-            db.set_setting(ROBOTS_BLOCKED_KEY, remembered)
-        web_note = (f"Internet: {len(web_niches)} nisz przeszukanych, {len(found.sources)} stron do pobrania, "
-                    f"{len(found.robots_skipped)} pominięto (robots.txt zabrania botom)"
-                    + (f", błędy wyszukiwarki: {len(web_errors)}" if web_errors else "")
-                    + (f"; nowe zablokowane domeny: {', '.join(found.blocked_domains)}" if found.blocked_domains else ""))
-        log.info(web_note)
-    if niche and not sources:
+    if niche and not sources and web_found is None:
         raise ValueError(f"Brak źródeł dla niszy „{niche}” — włącz szukanie w internecie albo agregator Eventbrite")
     log.info("Przebieg #%d: %d źródeł%s", run_id, len(sources), " (dry-run)" if dry_run else "")
 
     def scrape_progress(i: int, n: int, name: str) -> None:
-        db.update_run_progress(run_id, f"Pobieranie: {name} ({i + 1}/{n})", 0.1 + 0.4 * i / max(n, 1))
+        db.update_run_progress(run_id, f"Pobieranie: {name} ({i + 1}/{n})", 0.3 + 0.25 * i / max(n, 1))
 
     pages = scraper.scrape(sources, db.get_page_hash, on_progress=scrape_progress)
     for p in pages:
@@ -248,9 +234,16 @@ def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None
     proc = Processor(db, llm, tracker, run_id)
 
     def process_progress(i: int, n: int) -> None:
-        db.update_run_progress(run_id, f"Analiza stron ({i + 1}/{n})", 0.5 + 0.35 * i / max(n, 1))
+        db.update_run_progress(run_id, f"Analiza stron ({i + 1}/{n})", 0.55 + 0.3 * i / max(n, 1))
 
+    web_saved = proc.add_web_events(web_found.events) if web_found else 0
     stats = proc.process_pages(pages, on_progress=process_progress)
+    web_note = None
+    if web_found is not None:
+        web_note = (f"Internet: {web_found.searched} nisz przeszukanych, {len(web_found.events)} wydarzeń znalezionych, "
+                    f"{web_saved} zapisanych (pominięte: już minione)"
+                    + (f", błędy wyszukiwarki: {len(web_errors)}" if web_errors else ""))
+        log.info(web_note)
     db.update_run_progress(run_id, "Ocena New Business", 0.9)
     proc.score_pending()
 

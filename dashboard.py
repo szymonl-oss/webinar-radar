@@ -690,10 +690,10 @@ def settings_general(data: dict[str, Any]) -> None:
         min_nb = c2.slider("Minimalna ocena NB (domyślny filtr)", 0, 5, int(s.get(config.SETTING_MIN_NB) or 0))
         aggs = st.multiselect("Aktywne agregatory", [a["nazwa"] for a in config.AGGREGATORS],
                               default=[a for a in s[config.SETTING_AGGREGATORS] if a in {x["nazwa"] for x in config.AGGREGATORS}])
-        web_search = st.toggle("Szukaj webinarów w całym internecie (wyszukiwarka Claude + scrapling)",
+        web_search = st.toggle("Szukaj webinarów w całym internecie (także LinkedIn/Facebook Events, Meetup)",
                                value=bool(s.get(config.SETTING_WEB_SEARCH, True)),
-                               help="Dla każdej aktywnej niszy wyszukiwarka znajduje strony nadchodzących wydarzeń, "
-                                    "a scrapling je pobiera. Ok. $0.05–0.10 na niszę za przebieg.")
+                               help="Dla każdej aktywnej niszy wyszukiwarka Claude zwraca nadchodzące wydarzenia "
+                                    "(60 dni). Ok. $0.05–0.15 na niszę za przebieg.")
         search_companies = st.toggle("Szukaj firm w agregatorach po nazwie",
                                      value=bool(s.get(config.SETTING_SEARCH_COMPANIES, True)),
                                      help="Każda aktywna firma = dodatkowe zapytanie w Eventbrite/Meetup.")
@@ -806,8 +806,8 @@ def main() -> None:
 
     filtered = apply_filters(data["events"], f)
     visible_ids = {e["id"] for e in filtered}
-    tabs = st.tabs(["🔥 Dzisiaj", "🆕 Nowe", "🔄 Zmiany", "📅 Najbliższe 7 dni", "🎤 Udział klientów jako prelegentów",
-                    "❓ Zapowiedzi bez daty", "📚 Historia firmy", "⚙️ Ustawienia"])
+    tabs = st.tabs(["🔥 Dzisiaj", "🆕 Nowe", "🔄 Zmiany", "📅 Najbliższe 7 dni", "🗓️ Wszystkie nadchodzące",
+                    "🎤 Udział klientów jako prelegentów", "❓ Zapowiedzi bez daty", "📚 Historia firmy", "⚙️ Ustawienia"])
     with tabs[0]:
         render_events([e for e in filtered if e["status"] == config.STATUS_DZISIAJ],
                       "Brak wydarzeń na dziś (przy obecnych filtrach).")
@@ -820,14 +820,20 @@ def main() -> None:
         render_events([e for e in filtered if e["status"] == config.STATUS_NAJBLIZSZE],
                       "Brak wydarzeń w najbliższych 7 dniach (przy obecnych filtrach).")
     with tabs[4]:
+        upcoming = [e for e in filtered if e["status"] in (config.STATUS_DZISIAJ, config.STATUS_NAJBLIZSZE,
+                                                            config.STATUS_POZNIEJ)]
+        if f["sort"] == SORT_DATE:
+            upcoming.sort(key=lambda e: e.get("data_start") or "9999")
+        render_events(upcoming, "Brak nadchodzących wydarzeń (przy obecnych filtrach).")
+    with tabs[5]:
         render_events([e for e in filtered if e[config.FLAG_KLIENT_PRELEGENTEM]],
                       "Brak wydarzeń, w których klienci docelowi występują jako prelegenci.")
-    with tabs[5]:
+    with tabs[6]:
         render_events([e for e in filtered if e["status"] == config.STATUS_BRAK_DATY],
                       "Brak zapowiedzi bez daty.")
-    with tabs[6]:
-        tab_history(data, filtered)
     with tabs[7]:
+        tab_history(data, filtered)
+    with tabs[8]:
         tab_settings(data)
 
 

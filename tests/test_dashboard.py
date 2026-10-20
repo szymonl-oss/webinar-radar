@@ -11,7 +11,8 @@ import run_agent
 from database import Database
 
 APP = str(Path(__file__).resolve().parent.parent / "dashboard.py")
-TAB_LABELS = ["🔥 Dzisiaj", "🆕 Nowe", "🔄 Zmiany", "📅 Najbliższe 7 dni", "🎤 Udział klientów jako prelegentów",
+TAB_LABELS = ["🔥 Dzisiaj", "🆕 Nowe", "🔄 Zmiany", "📅 Najbliższe 7 dni", "🗓️ Wszystkie nadchodzące",
+              "🎤 Udział klientów jako prelegentów",
               "❓ Zapowiedzi bez daty", "📚 Historia firmy", "⚙️ Ustawienia"]
 
 
@@ -80,7 +81,9 @@ def test_populated_dashboard(app, db_path):
     count = db.monthly_relevant_count()
     db.close()
     assert f"Trafne webinary w tym miesiącu: {count} / 10" in text
-    assert "Internet (Bankowość)" in text  # niedostępne źródło widoczne w nagłówku
+    assert "Wyszukiwarka internetowa" in text  # błąd źródła widoczny w nagłówku
+    assert "PyData Warsaw: LLM w produkcji" in text  # wydarzenie z wyników wyszukiwania internetowego
+    assert "GenAI w praktyce" in text  # za 8 dni (LinkedIn) — widoczne w „Wszystkie nadchodzące”
     assert "ERP w chmurze" in text  # wydarzenie dzisiejsze
     assert "Social media dla e-commerce" not in text  # nietrafne ukryte domyślnie
 

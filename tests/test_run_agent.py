@@ -118,13 +118,18 @@ def test_dry_run_end_to_end_and_hash_skip(db_path):
     assert any(e["trafne"] == 0 for e in events) and any(e["klient_prelegentem"] for e in events)
     assert any(e["data_start"] is None for e in events)
     assert all(e["ocena_nb"] for e in events if e["trafne"])
-    assert [f["zrodlo"] for f in db.failed_sources_last_run()] == ["Internet (Bankowość)"]
+    failed = db.failed_sources_last_run()
+    assert [f["zrodlo"] for f in failed] == ["Wyszukiwarka internetowa"] and "Cybersecurity" in failed[0]["komunikat"]
+    assert "Internet: 8 nisz przeszukanych" in first["komunikat"]  # 9 aktywnych nisz, 1 z błędem
+    by_title = {e["tytul"]: e for e in events}
+    # wydarzenia z internetu zapisane wprost z wyników wyszukiwania (bez pobierania stron)
+    assert by_title["GenAI w praktyce — webinar dla zespołów IT"]["link_zapisy"].startswith("https://www.linkedin.com/")
+    assert by_title["PyData Warsaw: LLM w produkcji"]["klient_prelegentem"] == 1
+    assert by_title["Chmura w bankowości 2026 — webinar"]["trafne"] == 1
+    assert by_title["Kredyty hipoteczne 2027 — prognozy"]["trafne"] == 0
+    assert "DevOps Days Kraków" not in by_title  # minione — pominięte
     statuses = db.source_statuses(first["id"])
-    web = [s for s in statuses if s["zrodlo"].startswith("Internet")]
-    # Cybersecurity i IT zwróciły ten sam adres (IT z utm) → pobrany raz
-    assert sorted(s["zrodlo"] for s in web) == ["Internet (AI)", "Internet (Bankowość)", "Internet (Cybersecurity)"]
     assert not any(s["zrodlo"] in ("Meetup (nisza: AI)", "Crossweb") for s in statuses)  # wyłączone agregatory
-    assert any(e["tytul"] == "PyData Warsaw: LLM w produkcji" for e in events)  # wydarzenie znalezione w internecie
     db.close()
 
     assert run_agent.main(["--dry-run", "--db", str(db_path)]) == 0
@@ -164,24 +169,15 @@ def test_niche_run_only_queries_that_niche(db_path):
     db.close()
 
 
-def test_robots_blocked_web_pages_are_skipped_and_domain_remembered(db_path):
-    assert run_agent.main(["--dry-run", "--db", str(db_path), "--niche", "Cloud"]) == 0
-    db = Database(db_path)
-    run = db.latest_run()
-    names = [s["zrodlo"] for s in db.source_statuses(run["id"])]
-    assert names == ["Eventbrite (nisza: Cloud)"]  # obie strony z internetu pominięte przed pobraniem, bez błędu
-    assert "2 pominięto (robots.txt" in run["komunikat"]
-    # cała domena zablokowana → zapamiętana; częściowo zablokowana → nie
-    assert db.get_setting(run_agent.ROBOTS_BLOCKED_KEY) == ["zablokowane.example.pl"]
-    db.close()
-
-
 def test_niche_run_searches_internet_for_that_niche_only(db_path):
     assert run_agent.main(["--dry-run", "--db", str(db_path), "--niche", "AI"]) == 0
     db = Database(db_path)
-    names = [s["zrodlo"] for s in db.source_statuses(db.latest_run()["id"])]
+    run = db.latest_run()
+    names = [s["zrodlo"] for s in db.source_statuses(run["id"])]
+    titles = {e["tytul"] for e in db.list_events()}
     db.close()
-    assert names == ["Eventbrite (nisza: AI)", "Internet (AI)"]
+    assert names == ["Eventbrite (nisza: AI)"] and "Internet: 1 nisz przeszukanych, 2 wydarzeń" in run["komunikat"]
+    assert "GenAI w praktyce — webinar dla zespołów IT" in titles and "Chmura w bankowości 2026 — webinar" not in titles
 
 
 def test_web_search_can_be_disabled(db_path):
@@ -190,9 +186,9 @@ def test_web_search_can_be_disabled(db_path):
     db.close()
     assert run_agent.main(["--dry-run", "--db", str(db_path)]) == 0
     db = Database(db_path)
-    names = [s["zrodlo"] for s in db.source_statuses(db.latest_run()["id"])]
+    run = db.latest_run()
     db.close()
-    assert not any(n.startswith("Internet") for n in names)
+    assert "Internet:" not in (run["komunikat"] or "")
 
 
 def test_retired_aggregators_disabled_in_existing_db(db_path):

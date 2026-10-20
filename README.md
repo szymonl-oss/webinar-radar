@@ -88,7 +88,7 @@ ANTHROPIC_API_KEY=sk-ant-...
     są tylko te, które dotyczą też technologii (np. „AI w likwidacji szkód” ✅, „Kredyty hipoteczne 2027” ❌).
     Na kartach wydarzeń branże mają niebieską odznakę 🏦, a w panelu bocznym można po nich filtrować.
 - Tabela nisz: włącz/wyłącz, zmień typ i słowa, usuń → **💾 Zapisz zmiany w niszach**. Domyślne nisze:
-  tematy IT, AI, Cloud, HR, Cybersecurity, Data oraz branże **Bankowość** i **Ubezpieczenia**
+  tematy IT, AI, Cloud, HR, Cybersecurity, Data oraz branże **Bankowość**, **Ubezpieczenia** i **Energetyka**
   (z gotowymi słowami kluczowymi, np. „KNF, PSD2, open banking” / „insurtech, likwidacja szkód, reasekuracja”).
 
 Po dodaniu firmy albo niszy pojawia się przycisk **„🔍 Szukaj teraz: …”**, który od razu szuka tylko dla niej.
@@ -102,29 +102,19 @@ Po dodaniu firmy albo niszy pojawia się przycisk **„🔍 Szukaj teraz: …”
   **szukanie w całym internecie**, **szukanie firm w agregatorach**, **powiadomienie systemowe** po przebiegu.
 
 ### 🌐 Skąd radar bierze wydarzenia
-1. **Cały internet (domyślnie włączone)** — dla każdej aktywnej niszy wyszukiwarka Claude (web search) znajduje
-   do 8 stron nadchodzących wydarzeń (60 dni, Polska/online), a **scrapling** pobiera każdą stronę i Claude Haiku
-   wyciąga z niej szczegóły. Te same adresy z kilku nisz są pobierane raz; strony bez zmian nie idą do modelu.
-2. **Strony Twoich firm** (scrapling).
-3. **Agregator Eventbrite** — zapytania z nazwami nisz i firm.
+1. **Cały internet (domyślnie włączone)** — dla każdej aktywnej niszy wyszukiwarka Claude wykonuje kilka zapytań
+   (PL/EN), także w serwisach z wydarzeniami: **publiczne LinkedIn Events**, Facebook Events, Meetup, Eventbrite,
+   Crossweb, ClickMeeting i strony organizatorów. Zwraca od razu **gotowe wydarzenia** (tytuł, termin, organizator,
+   prelegenci, link) na najbliższe 60 dni — do 10 na niszę. Radar zapisuje je bez pobierania stron, więc wynik
+   nie zależy od tego, czy strona wpuszcza boty. LinkedIna/Facebooka **nie scrapujemy** — mamy dane z wyników
+   wyszukiwania i link do otwarcia. Minione wydarzenia są pomijane.
+2. **Strony Twoich firm** — pobierane przez scrapling (z respektowaniem `robots.txt`).
+3. **Agregator Eventbrite** — zapytania z nazwami nisz i firm (scrapling).
 
-Crossweb i Meetup są domyślnie **wyłączone**: Crossweb odrzuca automaty (HTTP 403), a `robots.txt` Meetupu
-zabrania automatycznego korzystania z jego wyszukiwarki. Pojedyncze strony wydarzeń z Meetupu (dozwolone)
-przychodzą przez wyszukiwanie w internecie. Radar nie obchodzi blokad stron ani `robots.txt` — strona, która
-nie pozwala na automatyczne pobieranie, pojawi się na liście „Niedostępne źródła”.
-
-Zmiany w firmach i niszach obowiązują od następnego szukania. Dane startowe (`config.py → COMPANIES`,
-`TOPICS`, `DEFAULT_NICHE_KEYWORDS`) są wczytywane tylko raz — potem źródłem prawdy jest baza.
-
-**Kiedy wydarzenie jest „trafne”?** Gdy dotyczy **aktywnej niszy-tematu** (branża sama nie wystarcza)
-**lub** jedna z Twoich firm jest organizatorem, partnerem albo prelegentem. Nietrafne są w bazie, ale domyślnie ukryte
-(przełącznik „Pokaż też nietrafne”) i nie są oceniane przez model.
-
-**Licznik „X / 10”** liczy trafne wydarzenia **znalezione w bieżącym miesiącu kalendarzowym**
-(data pierwszego wykrycia, czas warszawski).
-
----
-
+Crossweb i Meetup jako agregatory są domyślnie wyłączone (Crossweb odrzuca automaty, `robots.txt` Meetupu
+zabrania automatycznego wyszukiwania) — ich wydarzenia i tak przychodzą przez wyszukiwarkę internetową.
+W nagłówku dashboardu linia 🌐 pokazuje wynik ostatniego szukania, np. *„Internet: 9 nisz przeszukanych,
+54 wydarzeń znalezionych, 51 zapisanych”*.
 ## 4. Tryb `--dry-run` (demo bez internetu i kosztów)
 
 ```powershell
@@ -157,8 +147,8 @@ Inne przydatne opcje:
 Przeglądarka otworzy się na <http://localhost:8501>. Dashboard nie musi być włączony w czasie
 automatycznego szukania — przebieg działa niezależnie, a dashboard tylko czyta bazę.
 
-Zakładki: 🔥 Dzisiaj · 🆕 Nowe · 🔄 Zmiany · 📅 Najbliższe 7 dni · 🎤 Udział klientów jako prelegentów ·
-❓ Zapowiedzi bez daty · 📚 Historia firmy · ⚙️ Ustawienia. Filtry w panelu bocznym działają we wszystkich
+Zakładki: 🔥 Dzisiaj · 🆕 Nowe · 🔄 Zmiany · 📅 Najbliższe 7 dni · 🗓️ Wszystkie nadchodzące ·
+🎤 Udział klientów jako prelegentów · ❓ Zapowiedzi bez daty · 📚 Historia firmy · ⚙️ Ustawienia. Filtry w panelu bocznym działają we wszystkich
 zakładkach. Na górze każdej zakładki jest **„🔍 Szukaj teraz”** z wyborem zakresu (*Wszystko*,
 *Firma: …*, *Nisza: …*) — szuka w tle poza harmonogramem i pokazuje postęp. Szukanie zawężone do firmy
 lub niszy nie zastępuje cotygodniowego pełnego przebiegu.
@@ -215,7 +205,7 @@ Usunięcie harmonogramu nie usuwa bazy ani ustawień.
 ## 7. Koszty
 
 Przy szukaniu co tydzień: **ok. 2–4 USD miesięcznie** (cel ≤ 3–5 USD). Największa pozycja to wyszukiwanie
-w internecie: ok. $0.05–0.10 na aktywną niszę za przebieg (8 nisz × 4 tygodnie ≈ $2–3). Mniej nisz albo
+w internecie: ok. $0.05–0.15 na aktywną niszę za przebieg (9 nisz × 4 tygodnie ≈ $2–5). Mniej nisz albo
 wyłączenie „Szukaj w całym internecie” obniża koszt; „🔎 Znajdź stronę” to kilka centów jednorazowo. Jak to osiągamy:
 
 - strona, której treść się nie zmieniła (hash oczyszczonego tekstu), **nie jest wysyłana do modelu**,
@@ -278,7 +268,7 @@ scraper.py        scrapling Fetcher, robots.txt, opóźnienia, czyszczenie HTML,
 processor.py      Claude (structured outputs + Pydantic), dedup, zmiany, trafność, ocena NB
 run_agent.py      orkiestrator (--dry-run, --company, --niche, --if-needed, --force), blokada, logi
 company_finder.py szukanie podstrony wydarzeń firmy (Claude + wyszukiwarka), podpowiedź do zatwierdzenia
-web_discovery.py  szukanie webinarów dla nisz w całym internecie (adresy stron → scrapling)
+web_discovery.py  szukanie webinarów dla nisz w całym internecie (gotowe wydarzenia z wyników wyszukiwania)
 web_search.py     wspólne wywołanie Claude z wyszukiwarką internetową (pause_turn, koszty)
 dashboard.py      Streamlit
 install.py        jednorazowa instalacja (log: logs/install.log)

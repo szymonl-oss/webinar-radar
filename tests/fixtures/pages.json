@@ -6,10 +6,5 @@
   "https://www.microsoft.com/pl-pl/events": "microsoft_events.html",
   "https://crossweb.pl/wydarzenia/": "crossweb.html",
   "https://www.eventbrite.pl/d/poland/*": "eventbrite.html",
-  "https://www.meetup.com/find/*": "meetup.html",
-  "https://www.kalendarz-it.pl/wydarzenia/pazdziernik/": "crossweb.html",
-  "https://www.meetup.com/pydata-warsaw/events/987/": "meetup.html",
-  "https://forum-it-bankowosci.example.pl/2026/": "!timeout",
-  "https://zablokowane.example.pl/robots.txt": "robots_block_all.txt",
-  "https://czesciowo.example.pl/robots.txt": "robots_block_private.txt"
+  "https://www.meetup.com/find/*": "meetup.html"
 }

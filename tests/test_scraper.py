@@ -113,8 +113,7 @@ def test_robots_reason_names_the_rule():
     r = s.fetch_page(Source(key="k", nazwa="ACME", url="https://acme.pl/x", kind="klient"))
     assert "webinarradar" in r.error.lower()
     s2, _ = _scraper({"https://b.pl/robots.txt": "User-agent: *\nDisallow: /\n"})
-    assert s2.site_blocked("https://b.pl/a/b") and "wszystkich botów" in s2.fetch_page(
-        Source(key="k", nazwa="B", url="https://b.pl/a", kind="klient")).error
+    assert "wszystkich botów" in s2.fetch_page(Source(key="k", nazwa="B", url="https://b.pl/a", kind="klient")).error
 
 
 def test_robots_missing_allows_and_discovery():
