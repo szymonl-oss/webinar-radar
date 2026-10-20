@@ -80,7 +80,7 @@ def test_populated_dashboard(app, db_path):
     count = db.monthly_relevant_count()
     db.close()
     assert f"Trafne webinary w tym miesiącu: {count} / 10" in text
-    assert "Konferencje Bankowe" in text  # niedostępne źródło widoczne w nagłówku
+    assert "Internet (Bankowość)" in text  # niedostępne źródło widoczne w nagłówku
     assert "ERP w chmurze" in text  # wydarzenie dzisiejsze
     assert "Social media dla e-commerce" not in text  # nietrafne ukryte domyślnie
 

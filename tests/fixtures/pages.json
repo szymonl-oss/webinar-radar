@@ -7,5 +7,7 @@
   "https://crossweb.pl/wydarzenia/": "crossweb.html",
   "https://www.eventbrite.pl/d/poland/*": "eventbrite.html",
   "https://www.meetup.com/find/*": "meetup.html",
-  "https://www.konferencjebankowe.pl/": "!timeout"
+  "https://www.kalendarz-it.pl/wydarzenia/pazdziernik/": "crossweb.html",
+  "https://www.meetup.com/pydata-warsaw/events/987/": "meetup.html",
+  "https://forum-it-bankowosci.example.pl/2026/": "!timeout"
 }

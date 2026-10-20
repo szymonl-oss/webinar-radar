@@ -1,13 +1,13 @@
 # 📡 New Business Webinar Radar
 
-Lokalna aplikacja, która **sama, co tydzień (domyślnie w poniedziałek o 9:00)** przegląda strony Twoich firm
-docelowych i agregatory wydarzeń (Crossweb, Eventbrite, Meetup, Konferencje Bankowe) pod kątem wybranych
-**nisz**, wyciąga webinary i konferencje, ocenia ich wartość dla działu New Business i pokazuje wszystko
+Lokalna aplikacja, która **sama, co tydzień (domyślnie w poniedziałek o 9:00)** szuka webinarów
+**w całym internecie** dla wybranych **nisz** (wyszukiwarka Claude znajduje strony wydarzeń, a **scrapling**
+je pobiera), a do tego przegląda strony Twoich firm docelowych i agregator Eventbrite, wyciąga webinary i konferencje, ocenia ich wartość dla działu New Business i pokazuje wszystko
 w dashboardzie Streamlit. Poza harmonogramem szukasz przyciskiem **„🔍 Szukaj teraz”**.
 Cel domyślny: **10 trafnych webinarów miesięcznie** (zmienisz w Ustawieniach).
 
 ```
-scraper.py (scrapling) → processor.py (Claude Haiku → ekstrakcja, Claude Sonnet → ocena NB) → SQLite → dashboard.py
+web_discovery.py (wyszukiwarka) → scraper.py (scrapling) → processor.py (Claude Haiku → ekstrakcja, Claude Sonnet → ocena NB) → SQLite → dashboard.py
           ▲                                                                                       ▲
           └──── run_agent.py --if-needed (co tydzień pon. 9:00 + nadrabianie) / „🔍 Szukaj teraz” ────┘
 ```
@@ -99,7 +99,19 @@ Po dodaniu firmy albo niszy pojawia się przycisk **„🔍 Szukaj teraz: …”
 
 ### 🎯 Cele i źródła
 - **cel miesięczny**, **minimalna ocena NB** (domyślny filtr), **aktywne agregatory**,
-  **szukanie firm w agregatorach**, **powiadomienie systemowe** po przebiegu.
+  **szukanie w całym internecie**, **szukanie firm w agregatorach**, **powiadomienie systemowe** po przebiegu.
+
+### 🌐 Skąd radar bierze wydarzenia
+1. **Cały internet (domyślnie włączone)** — dla każdej aktywnej niszy wyszukiwarka Claude (web search) znajduje
+   do 8 stron nadchodzących wydarzeń (60 dni, Polska/online), a **scrapling** pobiera każdą stronę i Claude Haiku
+   wyciąga z niej szczegóły. Te same adresy z kilku nisz są pobierane raz; strony bez zmian nie idą do modelu.
+2. **Strony Twoich firm** (scrapling).
+3. **Agregator Eventbrite** — zapytania z nazwami nisz i firm.
+
+Crossweb i Meetup są domyślnie **wyłączone**: Crossweb odrzuca automaty (HTTP 403), a `robots.txt` Meetupu
+zabrania automatycznego korzystania z jego wyszukiwarki. Pojedyncze strony wydarzeń z Meetupu (dozwolone)
+przychodzą przez wyszukiwanie w internecie. Radar nie obchodzi blokad stron ani `robots.txt` — strona, która
+nie pozwala na automatyczne pobieranie, pojawi się na liście „Niedostępne źródła”.
 
 Zmiany w firmach i niszach obowiązują od następnego szukania. Dane startowe (`config.py → COMPANIES`,
 `TOPICS`, `DEFAULT_NICHE_KEYWORDS`) są wczytywane tylko raz — potem źródłem prawdy jest baza.
@@ -202,8 +214,9 @@ Usunięcie harmonogramu nie usuwa bazy ani ustawień.
 
 ## 7. Koszty
 
-Przy szukaniu co tydzień: **zwykle poniżej 1–2 USD miesięcznie** (cel ≤ 3–5 USD); każda dodatkowa firma lub
-nisza to kilka zapytań w agregatorach na przebieg, a „🔎 Znajdź stronę” — kilka centów jednorazowo. Jak to osiągamy:
+Przy szukaniu co tydzień: **ok. 2–4 USD miesięcznie** (cel ≤ 3–5 USD). Największa pozycja to wyszukiwanie
+w internecie: ok. $0.05–0.10 na aktywną niszę za przebieg (8 nisz × 4 tygodnie ≈ $2–3). Mniej nisz albo
+wyłączenie „Szukaj w całym internecie” obniża koszt; „🔎 Znajdź stronę” to kilka centów jednorazowo. Jak to osiągamy:
 
 - strona, której treść się nie zmieniła (hash oczyszczonego tekstu), **nie jest wysyłana do modelu**,
 - strony z danymi strukturalnymi `schema.org/Event` (JSON-LD) są czytane w kodzie — bez modelu,
@@ -230,7 +243,7 @@ Wszystkie przebiegi (także z harmonogramu) logują się do **`logs/agent.log`**
 | **Instalacja kończy się błędem** | Pełny zapis jest w **`logs\install.log`** (bez klucza API) — tam szukaj przyczyny albo wklej go do zgłoszenia. |
 | **Komputer był uśpiony / wyłączony w dniu szukania** | Nic — szukanie nadrobi się po zalogowaniu/odblokowaniu (sekcja 6). Chcesz punktualnie? Zarejestruj z `-WakeToRun`. |
 | **Brak internetu** | Przebieg kończy się statusem „błąd” i zostanie ponowiony (co godzinę do 21:00, przy odblokowaniu). Częściowe awarie źródeł widać w nagłówku dashboardu. |
-| **Źródło niedostępne / HTTP 403** | Niektóre serwisy blokują automaty — źródło dostaje status błędu, reszta przebiegu działa. Sprawdź adres w przeglądarce; ewentualnie wyłącz agregator w Ustawieniach. |
+| **Źródło niedostępne / HTTP 403** | Serwis blokuje automaty — źródło dostaje status błędu, reszta przebiegu działa. Radar celowo nie obchodzi takich blokad. Wydarzenia z tego serwisu często i tak trafią do radaru z innych stron znalezionych w internecie. |
 | **„Zablokowane przez robots.txt”** | Strona zabrania automatycznego pobierania — radar to respektuje. Podaj inną podstronę lub sprawdzaj ręcznie. |
 | **Zmieniła się struktura strony** | Ekstrakcja oparta jest na tekście, więc zwykle działa dalej. Dla agregatorów popraw `content_selector` / `link_selector` w `config.py → AGGREGATORS` (F12 w przeglądarce). Strony generowane w całości przez JavaScript nie są obsługiwane — podaj adres podstrony z treścią lub wyłącz źródło. |
 | **Brak wydarzeń z firmy** | Wskaż podstronę z wydarzeniami zamiast strony głównej albo użyj **🔎 Znajdź stronę** (Ustawienia → Firmy). |
@@ -265,6 +278,8 @@ scraper.py        scrapling Fetcher, robots.txt, opóźnienia, czyszczenie HTML,
 processor.py      Claude (structured outputs + Pydantic), dedup, zmiany, trafność, ocena NB
 run_agent.py      orkiestrator (--dry-run, --company, --niche, --if-needed, --force), blokada, logi
 company_finder.py szukanie podstrony wydarzeń firmy (Claude + wyszukiwarka), podpowiedź do zatwierdzenia
+web_discovery.py  szukanie webinarów dla nisz w całym internecie (adresy stron → scrapling)
+web_search.py     wspólne wywołanie Claude z wyszukiwarką internetową (pause_turn, koszty)
 dashboard.py      Streamlit
 install.py        jednorazowa instalacja (log: logs/install.log)
 INSTALUJ.bat      instalacja dwuklikiem (tools/instaluj.ps1: szuka/instaluje Pythona, uruchamia install.py)

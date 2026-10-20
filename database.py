@@ -140,6 +140,7 @@ _SEEDED_KEY = "_seeded_clients"
 _NICHES_MIGRATED_KEY = "_niches_migrated"
 # Kolumny dodane po pierwszym wydaniu — ALTER TABLE dla istniejących baz.
 _INDUSTRY_NICHES_KEY = "_niches_industry_v1"
+_RETIRED_AGGREGATORS_KEY = "_aggregators_retired_v1"
 _ADDED_COLUMNS = {
     "runs": {"zakres": "TEXT NOT NULL DEFAULT 'pełny'"},
     "events": {"title_key": "TEXT"},
@@ -242,6 +243,12 @@ class Database:
         with self.tx() as c:
             for key, value in config.DEFAULT_SETTINGS.items():
                 c.execute("INSERT OR IGNORE INTO settings(klucz, wartosc) VALUES (?, ?)", (key, dumps(value)))
+            if not c.execute("SELECT 1 FROM settings WHERE klucz=?", (_RETIRED_AGGREGATORS_KEY,)).fetchone():
+                # jednorazowo: wyłącz agregatory, które blokują automaty albo nie istnieją
+                row = c.execute("SELECT wartosc FROM settings WHERE klucz=?", (config.SETTING_AGGREGATORS,)).fetchone()
+                active = [a for a in json.loads(row["wartosc"]) if a not in config.RETIRED_AGGREGATORS] if row else []
+                c.execute("UPDATE settings SET wartosc=? WHERE klucz=?", (dumps(active), config.SETTING_AGGREGATORS))
+                c.execute("INSERT INTO settings(klucz, wartosc) VALUES (?, 'true')", (_RETIRED_AGGREGATORS_KEY,))
             seeded = c.execute("SELECT 1 FROM settings WHERE klucz=?", (_SEEDED_KEY,)).fetchone()
             if not seeded:
                 for comp in config.COMPANIES:

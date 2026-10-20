@@ -27,6 +27,7 @@ log = logging.getLogger("webinar_radar.scraper")
 
 KIND_CLIENT = "klient"
 KIND_AGGREGATOR = "agregator"
+KIND_WEB = "internet"  # strona wydarzenia znaleziona wyszukiwarką internetową
 
 BLOCKED_DOMAINS = ("linkedin.com",)
 

@@ -374,7 +374,8 @@ def search_panel(data: dict[str, Any]) -> None:
         opts = scope_options(data)
         c1, c2, c3 = st.columns([3, 1.2, 4], vertical_alignment="bottom")
         scope = c1.selectbox("Zakres szukania", list(opts), key="search_scope",
-                             help="Wszystko = strony firm + agregatory dla wszystkich aktywnych firm i nisz.")
+                             help="Wszystko = strony firm, agregatory i wyszukiwanie w internecie dla wszystkich "
+                                  "aktywnych firm i nisz. Nisza = internet + agregatory dla tej niszy.")
         if c2.button("🔍 Szukaj teraz", type="primary", key="search_now", width="stretch"):
             launch_search(opts[scope])
         if run:
@@ -686,6 +687,10 @@ def settings_general(data: dict[str, Any]) -> None:
         min_nb = c2.slider("Minimalna ocena NB (domyślny filtr)", 0, 5, int(s.get(config.SETTING_MIN_NB) or 0))
         aggs = st.multiselect("Aktywne agregatory", [a["nazwa"] for a in config.AGGREGATORS],
                               default=[a for a in s[config.SETTING_AGGREGATORS] if a in {x["nazwa"] for x in config.AGGREGATORS}])
+        web_search = st.toggle("Szukaj webinarów w całym internecie (wyszukiwarka Claude + scrapling)",
+                               value=bool(s.get(config.SETTING_WEB_SEARCH, True)),
+                               help="Dla każdej aktywnej niszy wyszukiwarka znajduje strony nadchodzących wydarzeń, "
+                                    "a scrapling je pobiera. Ok. $0.05–0.10 na niszę za przebieg.")
         search_companies = st.toggle("Szukaj firm w agregatorach po nazwie",
                                      value=bool(s.get(config.SETTING_SEARCH_COMPANIES, True)),
                                      help="Każda aktywna firma = dodatkowe zapytanie w Eventbrite/Meetup.")
@@ -697,6 +702,7 @@ def settings_general(data: dict[str, Any]) -> None:
                 db.set_setting(config.SETTING_MIN_NB, int(min_nb))
                 db.set_setting(config.SETTING_AGGREGATORS, aggs)
                 db.set_setting(config.SETTING_SEARCH_COMPANIES, bool(search_companies))
+                db.set_setting(config.SETTING_WEB_SEARCH, bool(web_search))
                 db.set_setting(config.SETTING_NOTIFICATIONS, bool(notify))
             finally:
                 db.close()
@@ -753,7 +759,7 @@ def settings_costs(data: dict[str, Any]) -> None:
         st.dataframe(pd.DataFrame([{"Kiedy": fmt_dt(u["czas"]), "Cel": u["cel"], "Koszt $": round(u["koszt_usd"], 4)}
                                    for u in data["api_usage"]]), hide_index=True, width="stretch")
     st.caption(f"Limit: {config.MAX_API_CALLS_PER_RUN} wywołań na przebieg. Modele: ekstrakcja {config.MODEL_EXTRACT}, "
-               f"ocena {config.MODEL_SCORE}, szukanie stron firm {config.MODEL_FINDER}.")
+               f"ocena {config.MODEL_SCORE}, wyszukiwarka internetowa i szukanie stron firm {config.MODEL_FINDER}.")
 
 
 def tab_settings(data: dict[str, Any]) -> None:

@@ -118,13 +118,21 @@ def test_dry_run_end_to_end_and_hash_skip(db_path):
     assert any(e["trafne"] == 0 for e in events) and any(e["klient_prelegentem"] for e in events)
     assert any(e["data_start"] is None for e in events)
     assert all(e["ocena_nb"] for e in events if e["trafne"])
-    assert [f["zrodlo"] for f in db.failed_sources_last_run()] == ["Konferencje Bankowe"]
+    assert [f["zrodlo"] for f in db.failed_sources_last_run()] == ["Internet (Bankowość)"]
+    statuses = db.source_statuses(first["id"])
+    web = [s for s in statuses if s["zrodlo"].startswith("Internet")]
+    # Cybersecurity i IT zwróciły ten sam adres (IT z utm) → pobrany raz
+    assert sorted(s["zrodlo"] for s in web) == ["Internet (AI)", "Internet (Bankowość)", "Internet (Cybersecurity)"]
+    assert not any(s["zrodlo"] in ("Meetup (nisza: AI)", "Crossweb") for s in statuses)  # wyłączone agregatory
+    assert any(e["tytul"] == "PyData Warsaw: LLM w produkcji" for e in events)  # wydarzenie znalezione w internecie
     db.close()
 
     assert run_agent.main(["--dry-run", "--db", str(db_path)]) == 0
     db = Database(db_path)
     second = db.latest_run()
-    assert second["api_calls"] == 0 and second["nowe"] == 0  # niezmienione strony → zero wywołań modelu
+    active_niches = len(db.list_niches(active_only=True))
+    # niezmienione strony → zero wywołań ekstrakcji/oceny; zostaje tylko wyszukiwanie (1 na aktywną niszę)
+    assert second["api_calls"] == active_niches and second["nowe"] == 0
     assert len(db.list_events()) == len(events)
     db.close()
 
@@ -138,8 +146,7 @@ def test_new_client_from_settings_is_scanned(db_path):
     run = db.latest_run()
     statuses = db.source_statuses(run["id"])
     assert run["zakres"] == config.SCOPE_COMPANY
-    assert [s["zrodlo"] for s in statuses] == ["PyData Warsaw", "Eventbrite (firma: PyData Warsaw)",
-                                               "Meetup (firma: PyData Warsaw)"]
+    assert [s["zrodlo"] for s in statuses] == ["PyData Warsaw", "Eventbrite (firma: PyData Warsaw)"]  # bez internetu
     ev = db.list_events()[0]
     assert ev["trafne"] == 1 and "PyData Warsaw" in ev["klient_nazwa"]
     db.close()
@@ -153,7 +160,43 @@ def test_niche_run_only_queries_that_niche(db_path):
     db = Database(db_path)
     run = db.latest_run()
     names = [s["zrodlo"] for s in db.source_statuses(run["id"])]
-    assert run["zakres"] == config.SCOPE_NICHE and names == ["Eventbrite (nisza: Fintech)", "Meetup (nisza: Fintech)"]
+    assert run["zakres"] == config.SCOPE_NICHE and names == ["Eventbrite (nisza: Fintech)"]
+    db.close()
+
+
+def test_niche_run_searches_internet_for_that_niche_only(db_path):
+    assert run_agent.main(["--dry-run", "--db", str(db_path), "--niche", "AI"]) == 0
+    db = Database(db_path)
+    names = [s["zrodlo"] for s in db.source_statuses(db.latest_run()["id"])]
+    db.close()
+    assert names == ["Eventbrite (nisza: AI)", "Internet (AI)"]
+
+
+def test_web_search_can_be_disabled(db_path):
+    db = Database(db_path)
+    db.set_setting(config.SETTING_WEB_SEARCH, False)
+    db.close()
+    assert run_agent.main(["--dry-run", "--db", str(db_path)]) == 0
+    db = Database(db_path)
+    names = [s["zrodlo"] for s in db.source_statuses(db.latest_run()["id"])]
+    db.close()
+    assert not any(n.startswith("Internet") for n in names)
+
+
+def test_retired_aggregators_disabled_in_existing_db(db_path):
+    import sqlite3
+
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE settings (klucz TEXT PRIMARY KEY, wartosc TEXT NOT NULL)")
+    conn.execute("""INSERT INTO settings VALUES ('aktywne_agregatory', '["Crossweb", "Eventbrite", "Meetup", "Konferencje Bankowe"]')""")
+    conn.commit()
+    conn.close()
+    db = Database(db_path)
+    assert db.get_setting(config.SETTING_AGGREGATORS) == ["Eventbrite"]
+    db.set_setting(config.SETTING_AGGREGATORS, ["Eventbrite", "Crossweb"])  # użytkownik może włączyć ponownie
+    db.close()
+    db = Database(db_path)
+    assert db.get_setting(config.SETTING_AGGREGATORS) == ["Eventbrite", "Crossweb"]
     db.close()
 
 

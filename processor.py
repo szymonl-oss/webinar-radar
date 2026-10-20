@@ -23,7 +23,7 @@ import config
 from costs import BudgetExceeded, UsageTracker
 from database import Database
 from dates import now_warsaw, parse_event_datetime, to_warsaw
-from scraper import KIND_AGGREGATOR, PageResult, Source, render_fixture
+from scraper import KIND_AGGREGATOR, KIND_CLIENT, KIND_WEB, PageResult, Source, render_fixture
 
 log = logging.getLogger("webinar_radar.processor")
 
@@ -177,7 +177,8 @@ class ClaudeLLM:
     def extract(self, page: PageResult, niches: list[dict[str, Any]]) -> list[ExtractedEvent]:
         src = page.source
         system = EXTRACT_SYSTEM.format(topics=niche_hints(niches))
-        context = f"Źródło: {src.nazwa} ({'agregator wydarzeń' if src.kind == KIND_AGGREGATOR else 'strona firmy ' + (src.firma or src.nazwa)})"
+        kind_label = {KIND_AGGREGATOR: "agregator wydarzeń", KIND_WEB: "strona znaleziona w wyszukiwarce internetowej"}
+        context = f"Źródło: {src.nazwa} ({kind_label.get(src.kind) or 'strona firmy ' + (src.firma or src.nazwa)})"
         events: list[ExtractedEvent] = []
         for i, chunk in enumerate(chunk_text(page.text)):
             content = f"{context}\nAdres strony: {page.url}\nFragment {i + 1}\n\n<strona>\n{chunk}\n</strona>"
@@ -451,8 +452,7 @@ class ProcessStats:
 
 
 def _candidate_from_jsonld(raw: dict[str, Any], source: Source, niches: list[dict[str, Any]]) -> ExtractedEvent:
-    is_agg = source.kind == KIND_AGGREGATOR
-    firma = raw.get("organizator") or (None if is_agg else source.firma)
+    firma = raw.get("organizator") or (source.firma if source.kind == KIND_CLIENT else None)
     return ExtractedEvent(
         firma=firma,
         tytul=raw["tytul"],
@@ -547,7 +547,7 @@ class Processor:
     def build_record(self, cand: ExtractedEvent, page: PageResult) -> dict[str, Any]:
         """Kandydat z modelu/JSON-LD → rekord bazy (daty w kodzie, trafność, klucze)."""
         src = page.source
-        firma = (cand.firma or "").strip() or (src.firma if src.kind != KIND_AGGREGATOR else None)
+        firma = (cand.firma or "").strip() or (src.firma if src.kind == KIND_CLIENT else None)
         data_start, godzina_znana, strefa_zalozona = parse_event_datetime(
             cand.data_raw, cand.godzina_raw, cand.strefa_raw, self.now)
         link_zrodlo = cand.link_zrodlo or page.url

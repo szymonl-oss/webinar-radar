@@ -26,6 +26,7 @@ from database import Database
 from dates import last_due_time, next_run_time, now_warsaw
 from processor import ClaudeLLM, FixtureLLM, Processor
 from scraper import FixtureFetcher, Scraper, build_sources
+from web_discovery import claude_searcher, discover_sources, fixture_searcher
 
 log = logging.getLogger("webinar_radar")
 
@@ -199,21 +200,38 @@ def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None
     sources = build_sources(clients, niches, settings, company=company, niche=niche)
     if company and not sources:
         raise ValueError(f"Nie znaleziono aktywnej firmy „{company}” (ze stroną WWW lub szukaniem w agregatorach)")
+    if niche and not any(n["nazwa"].lower() == niche.lower() for n in niches):
+        raise ValueError(f"Nie znaleziono niszy „{niche}”")
+
+    tracker = UsageTracker()
+    web_errors: list[str] = []
+    if not company and settings.get(config.SETTING_WEB_SEARCH, True):
+        web_niches = [n for n in niches if (n["nazwa"].lower() == niche.lower() if niche else n["aktywna"])]
+
+        def web_progress(i: int, n: int, name: str) -> None:
+            db.update_run_progress(run_id, f"Szukanie w internecie: {name} ({i + 1}/{n})", 0.02 + 0.08 * i / max(n, 1))
+
+        searcher = fixture_searcher() if dry_run else claude_searcher()
+        found = discover_sources(web_niches, tracker, searcher, on_progress=web_progress)
+        known = {s.url for s in sources}
+        sources += [s for s in found.sources if s.url not in known]
+        web_errors = found.errors
+        for err in web_errors:
+            db.record_source_status(run_id, "Wyszukiwarka internetowa", None, False, komunikat=err)
     if niche and not sources:
-        raise ValueError(f"Nie znaleziono niszy „{niche}” albo żaden aktywny agregator nie obsługuje zapytań")
+        raise ValueError(f"Brak źródeł dla niszy „{niche}” — włącz szukanie w internecie albo agregator Eventbrite")
     log.info("Przebieg #%d: %d źródeł%s", run_id, len(sources), " (dry-run)" if dry_run else "")
 
     scraper = Scraper(fetch=FixtureFetcher(), delay_s=0, sleep=lambda s: None) if dry_run else Scraper()
 
     def scrape_progress(i: int, n: int, name: str) -> None:
-        db.update_run_progress(run_id, f"Pobieranie: {name} ({i + 1}/{n})", 0.05 + 0.45 * i / max(n, 1))
+        db.update_run_progress(run_id, f"Pobieranie: {name} ({i + 1}/{n})", 0.1 + 0.4 * i / max(n, 1))
 
     pages = scraper.scrape(sources, db.get_page_hash, on_progress=scrape_progress)
     for p in pages:
         db.record_source_status(run_id, p.source.nazwa, p.url, p.ok, http_status=p.http_status,
                                 komunikat=p.error, pominieto_hash=p.ok and not p.changed)
 
-    tracker = UsageTracker()
     llm = FixtureLLM(tracker) if dry_run else ClaudeLLM(tracker)
     proc = Processor(db, llm, tracker, run_id)
 
@@ -227,13 +245,13 @@ def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None
     failed_sources = [p for p in pages if not p.ok]
     if pages and len(failed_sources) == len(pages):
         status = config.RUN_ERROR
-    elif failed_sources or stats.pages_failed or stats.budget_exceeded or stats.errors:
+    elif failed_sources or web_errors or stats.pages_failed or stats.budget_exceeded or stats.errors:
         status = config.RUN_PARTIAL
     else:
         status = config.RUN_OK
     return {
         "status": status, "stats": stats, "tracker": tracker,
-        "failed_sources": [f"{p.source.nazwa}: {p.error}" for p in failed_sources],
+        "failed_sources": [f"{p.source.nazwa}: {p.error}" for p in failed_sources] + web_errors,
         "pages": len(pages),
     }
 

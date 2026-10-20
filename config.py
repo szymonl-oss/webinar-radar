@@ -73,11 +73,13 @@ COMPANIES: list[dict] = [
 
 AGGREGATORS: list[dict] = [
     {
+        # Crossweb odrzuca automatycznych klientów (HTTP 403) — domyślnie wyłączony; jego wydarzenia
+        # i tak trafiają do radaru przez wyszukiwarkę internetową, jeśli strony wydarzeń są dostępne.
         "nazwa": "Crossweb",
         "search_url": "https://crossweb.pl/wydarzenia/",
         "content_selector": "main",
         "link_selector": "a[href*='/event/']",
-        "aktywny": True,
+        "aktywny": False,
     },
     {
         "nazwa": "Eventbrite",
@@ -87,20 +89,17 @@ AGGREGATORS: list[dict] = [
         "aktywny": True,
     },
     {
+        # robots.txt Meetupu zabrania automatom wyszukiwarki (/find/) — domyślnie wyłączony.
+        # Strony pojedynczych wydarzeń Meetup są dozwolone i przychodzą z wyszukiwarki internetowej.
         "nazwa": "Meetup",
         "search_url": "https://www.meetup.com/find/?keywords={query}&location=pl--Warszawa&source=EVENTS",
         "content_selector": "main",
         "link_selector": "a[href*='/events/']",
-        "aktywny": True,
-    },
-    {
-        "nazwa": "Konferencje Bankowe",
-        "search_url": "https://www.konferencjebankowe.pl/",
-        "content_selector": "main",
-        "link_selector": "a[href*='konferencj']",
-        "aktywny": True,
+        "aktywny": False,
     },
 ]
+# Agregatory wyłączane jednorazowo w istniejących bazach (blokują automaty / nie istnieją).
+RETIRED_AGGREGATORS = ["Crossweb", "Meetup", "Konferencje Bankowe"]
 
 # --- Nisze (tematyka) i profil NB -----------------------------------------------------------
 # Dane startowe — potem nisze dodajesz/edytujesz w dashboardzie (tabela `niches`).
@@ -200,6 +199,7 @@ SETTING_NOTIFICATIONS = "powiadomienia"
 SETTING_FREQUENCY = "czestotliwosc"
 SETTING_RUN_WEEKDAY = "dzien_tygodnia"
 SETTING_SEARCH_COMPANIES = "szukaj_firm_w_agregatorach"
+SETTING_WEB_SEARCH = "szukaj_w_internecie"
 
 DEFAULT_SETTINGS = {
     SETTING_MONTHLY_TARGET: MONTHLY_TARGET,
@@ -209,6 +209,7 @@ DEFAULT_SETTINGS = {
     SETTING_FREQUENCY: FREQ_WEEKLY,
     SETTING_RUN_WEEKDAY: RUN_WEEKDAY,
     SETTING_SEARCH_COMPANIES: True,
+    SETTING_WEB_SEARCH: True,
 }
 
 # --- Modele i limity kosztów ---------------------------------------------------------------
@@ -224,6 +225,12 @@ MODEL_FINDER = "claude-sonnet-5-5"
 EFFORT_FINDER = "low"
 MAX_TOKENS_FINDER = 4000
 FINDER_MAX_SEARCHES = 3
+# Szukanie webinarów w całym internecie (na każdą aktywną niszę w przebiegu): wyszukiwarka zwraca adresy
+# stron wydarzeń, a strony pobiera scrapling. Koszt ok. $0.05–0.10 na niszę za przebieg.
+WEB_SEARCH_MAX_SEARCHES = 3
+WEB_SEARCH_MAX_URLS_PER_NICHE = 8
+WEB_SEARCH_MAX_URLS_PER_RUN = 60
+WEB_SEARCH_HORIZON_DAYS = 60
 MAX_API_CALLS_PER_RUN = 150
 SCORE_BATCH_SIZE = 10
 

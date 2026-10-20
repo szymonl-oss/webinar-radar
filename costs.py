@@ -62,6 +62,7 @@ class UsageTracker:
     tokens_out: int = 0
     cost: float = 0.0
     by_model: dict[str, int] = field(default_factory=dict)
+    searches: int = 0
 
     def remaining(self) -> int:
         return max(0, self.max_calls - self.calls)
@@ -84,3 +85,8 @@ class UsageTracker:
         self.tokens_in += tin + cread + cwrite
         self.tokens_out += tout
         self.cost += cost_usd(model, tin, tout, cread, cwrite)
+
+    def record_searches(self, count: int) -> None:
+        """Dolicza wyszukiwania w internecie (narzędzie web search, płatne za zapytanie)."""
+        self.searches += int(count or 0)
+        self.cost += int(count or 0) * WEB_SEARCH_COST_USD
