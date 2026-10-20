@@ -2,9 +2,10 @@
 
 Przykłady:
     python run_agent.py                 # pełny przebieg
-    python run_agent.py --if-needed     # tylko jeśli dziś (Warsaw) nie było udanego przebiegu i jest po 9:00
+    python run_agent.py --if-needed     # tylko jeśli od ostatniego terminu (domyślnie pon. 9:00) nie było przebiegu
     python run_agent.py --dry-run       # fixture'y z tests/fixtures/, bez internetu i API (baza demo)
     python run_agent.py --company Comarch
+    python run_agent.py --niche Fintech
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from typing import IO, Any
 import config
 from costs import UsageTracker
 from database import Database
-from dates import now_warsaw
+from dates import last_due_time, next_run_time, now_warsaw
 from processor import ClaudeLLM, FixtureLLM, Processor
 from scraper import FixtureFetcher, Scraper, build_sources
 
@@ -36,9 +37,12 @@ EXIT_LOCKED = 2
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="New Business Webinar Radar — przebieg agenta")
     p.add_argument("--dry-run", action="store_true", help="użyj fixture'ów zamiast internetu i API (baza demo)")
-    p.add_argument("--company", metavar="NAZWA", help="skanuj tylko jednego klienta docelowego")
+    scope = p.add_mutually_exclusive_group()
+    scope.add_argument("--company", metavar="NAZWA", help="szukaj tylko dla jednej firmy (jej strony + agregatory)")
+    scope.add_argument("--niche", metavar="NAZWA", help="szukaj tylko jednej niszy w agregatorach")
     p.add_argument("--if-needed", action="store_true",
-                   help="uruchom tylko, jeśli dziś nie było udanego przebiegu i jest już po RUN_HOUR")
+                   help="uruchom tylko, jeśli od ostatniego terminu (domyślnie poniedziałek 9:00) "
+                        "nie było udanego pełnego przebiegu")
     p.add_argument("--force", action="store_true", help="uruchom ręcznie niezależnie od --if-needed")
     p.add_argument("--db", metavar="ŚCIEŻKA", help="inna baza danych (domyślnie webinars.db / webinars_demo.db)")
     return p.parse_args(argv)
@@ -134,14 +138,18 @@ class RunLock:
 # --- Logika --if-needed -----------------------------------------------------------------------
 
 
-def should_run_today(db: Database, now: datetime | None = None) -> tuple[bool, str]:
-    """Czy harmonogram ma uruchomić przebieg teraz (Warsaw)."""
+def should_run_now(db: Database, now: datetime | None = None) -> tuple[bool, str]:
+    """Czy harmonogram ma teraz uruchomić przebieg: tylko gdy od ostatniego terminu (co tydzień / codziennie,
+    godz. RUN_HOUR, Warsaw) nie było udanego pełnego przebiegu. Pominięty termin nadrabia się przy następnym
+    wywołaniu (logowanie, odblokowanie), ale najwyżej raz na cykl."""
     now = now or now_warsaw()
-    if now.hour < config.RUN_HOUR:
-        return False, f"jest przed {config.RUN_HOUR}:00 — czekam na zaplanowaną godzinę"
-    if db.has_successful_run_on(now.date().isoformat()):
-        return False, "dziś był już udany przebieg"
-    return True, "brak udanego przebiegu dzisiaj"
+    frequency = db.get_setting(config.SETTING_FREQUENCY) or config.FREQ_WEEKLY
+    weekday = int(db.get_setting(config.SETTING_RUN_WEEKDAY) or 0)
+    due = last_due_time(now, frequency, weekday)
+    if db.has_successful_full_run_since(due):
+        nxt = next_run_time(now, frequency, weekday)
+        return False, f"przebieg z terminu {due:%d.%m %H:%M} już był; następny termin {nxt:%d.%m %H:%M}"
+    return True, f"brak udanego przebiegu od terminu {due:%d.%m %H:%M}"
 
 
 # --- Powiadomienia (opcjonalne) ---------------------------------------------------------------
@@ -182,13 +190,17 @@ def _as_escape(text: str) -> str:
 # --- Przebieg ---------------------------------------------------------------------------------
 
 
-def execute(db: Database, run_id: int, dry_run: bool, company: str | None) -> dict[str, Any]:
+def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None,
+            niche: str | None = None) -> dict[str, Any]:
     """Właściwy przebieg. Zwraca podsumowanie; wyjątki obsługuje `main`."""
     settings = db.get_settings()
     clients = db.list_clients(active_only=True)
-    sources = build_sources(clients, settings, company)
+    niches = db.list_niches(active_only=not niche)  # zawężony przebieg działa też dla wyłączonej niszy
+    sources = build_sources(clients, niches, settings, company=company, niche=niche)
     if company and not sources:
-        raise ValueError(f"Nie znaleziono aktywnego klienta „{company}” ze stronami WWW")
+        raise ValueError(f"Nie znaleziono aktywnej firmy „{company}” (ze stroną WWW lub szukaniem w agregatorach)")
+    if niche and not sources:
+        raise ValueError(f"Nie znaleziono niszy „{niche}” albo żaden aktywny agregator nie obsługuje zapytań")
     log.info("Przebieg #%d: %d źródeł%s", run_id, len(sources), " (dry-run)" if dry_run else "")
 
     scraper = Scraper(fetch=FixtureFetcher(), delay_s=0, sleep=lambda s: None) if dry_run else Scraper()
@@ -234,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     db = Database(db_path)
     try:
         if args.if_needed and not args.force:
-            ok, reason = should_run_today(db)
+            ok, reason = should_run_now(db)
             if not ok:
                 log.info("--if-needed: pomijam (%s)", reason)
                 return EXIT_OK
@@ -246,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
             return EXIT_OK if args.if_needed else EXIT_LOCKED
         try:
             if args.if_needed and not args.force:
-                ok, reason = should_run_today(db)  # ponownie, już pod blokadą
+                ok, reason = should_run_now(db)  # ponownie, już pod blokadą
                 if not ok:
                     log.info("--if-needed: pomijam (%s)", reason)
                     return EXIT_OK
@@ -264,14 +276,15 @@ def _run_locked(db: Database, args: argparse.Namespace) -> int:
         trigger = config.TRIGGER_SCHEDULE
     else:
         trigger = config.TRIGGER_MANUAL
-    run_id = db.start_run(trigger)
+    zakres = config.SCOPE_COMPANY if args.company else config.SCOPE_NICHE if args.niche else config.SCOPE_FULL
+    run_id = db.start_run(trigger, zakres)
     if not args.dry_run and not os.environ.get("ANTHROPIC_API_KEY"):
         msg = "Brak ANTHROPIC_API_KEY (ustaw w pliku .env lub w zmiennych środowiskowych)"
         log.error(msg)
         db.finish_run(run_id, config.RUN_ERROR, komunikat=msg)
         return EXIT_ERROR
     try:
-        result = execute(db, run_id, args.dry_run, args.company)
+        result = execute(db, run_id, args.dry_run, args.company, args.niche)
     except Exception as exc:
         name = type(exc).__name__
         msg = "Nieprawidłowy klucz API (AuthenticationError)" if name == "AuthenticationError" else f"{name}: {exc}"

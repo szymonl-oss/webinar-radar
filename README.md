@@ -1,14 +1,15 @@
 # 📡 New Business Webinar Radar
 
-Lokalna aplikacja, która **codziennie o 9:00 sama** przegląda strony klientów docelowych i agregatory
-wydarzeń (Crossweb, Eventbrite, Meetup, Konferencje Bankowe), wyciąga webinary i konferencje,
-ocenia ich wartość dla działu New Business i pokazuje wszystko w dashboardzie Streamlit
-(zamiast codziennych e-maili). Cel domyślny: **10 trafnych webinarów miesięcznie** (zmienisz w Ustawieniach).
+Lokalna aplikacja, która **sama, co tydzień (domyślnie w poniedziałek o 9:00)** przegląda strony Twoich firm
+docelowych i agregatory wydarzeń (Crossweb, Eventbrite, Meetup, Konferencje Bankowe) pod kątem wybranych
+**nisz**, wyciąga webinary i konferencje, ocenia ich wartość dla działu New Business i pokazuje wszystko
+w dashboardzie Streamlit. Poza harmonogramem szukasz przyciskiem **„🔍 Szukaj teraz”**.
+Cel domyślny: **10 trafnych webinarów miesięcznie** (zmienisz w Ustawieniach).
 
 ```
 scraper.py (scrapling) → processor.py (Claude Haiku → ekstrakcja, Claude Sonnet → ocena NB) → SQLite → dashboard.py
           ▲                                                                                       ▲
-          └──────────── run_agent.py --if-needed (Harmonogram zadań, 9:00 + nadrabianie) ─────────┘
+          └──── run_agent.py --if-needed (co tydzień pon. 9:00 + nadrabianie) / „🔍 Szukaj teraz” ────┘
 ```
 
 ---
@@ -29,11 +30,11 @@ scraper.py (scrapling) → processor.py (Claude Haiku → ekstrakcja, Claude Son
    - kopiuje `.env.example` → `.env` i **prosi o wklejenie klucza API** (znaki nie są widoczne),
    - tworzy bazę `webinars.db`,
    - wykonuje test `run_agent.py --dry-run` (bez internetu i bez kosztów),
-   - pyta, czy zarejestrować **harmonogram** (codziennie 9:00 + przy logowaniu/odblokowaniu)
-     i czy wybudzać komputer z uśpienia (domyślnie nie),
+   - pyta, czy zarejestrować **harmonogram** (szukanie co tydzień w poniedziałek o 9:00 + nadrabianie
+     przy logowaniu/odblokowaniu) i czy wybudzać komputer z uśpienia (domyślnie nie),
    - tworzy skrót **„Webinar Radar”** na pulpicie (otwiera dashboard).
 4. Uzupełnij w `config.py` opis **`NB_PROFILE`** (co sprzedajecie i komu) — od tego zależy jakość
-   ocen New Business. Klientów docelowych ustawiasz w dashboardzie (punkt 3).
+   ocen New Business. Firmy i nisze dodajesz w dashboardzie (punkt 3).
 
 > Jeśli PowerShell blokuje skrypty, instalator sam wywołuje je z `-ExecutionPolicy Bypass`
 > (tylko dla tego jednego polecenia; ustawień systemu nie zmienia).
@@ -61,25 +62,44 @@ ANTHROPIC_API_KEY=sk-ant-...
 
 ---
 
-## 3. Klienci docelowi i ustawienia
+## 3. Firmy, nisze i ustawienia (dashboard → ⚙️ Ustawienia)
 
-Dashboard → zakładka **⚙️ Ustawienia**:
+### 🎯 Firmy (klienci docelowi)
+- **➕ Dodaj firmę**: wystarczy **sama nazwa**. Firma od razu jest szukana w agregatorach po nazwie
+  (Eventbrite, Meetup), a radar rozpoznaje ją w wydarzeniach (organizator, partner, prelegent).
+- Jeśli nie podasz strony WWW, zaznaczona opcja **„Znajdź ją automatycznie”** uruchamia Claude
+  z wyszukiwarką internetową, który znajduje podstronę wydarzeń firmy (koszt: kilka centów, jednorazowo).
+  Dostajesz podpowiedź **✅ Użyj / ✖ Pomiń** — nic nie zapisuje się bez Twojej zgody.
+  Dla firm dodanych wcześniej bez strony jest przycisk **🔎 Znajdź stronę**.
+- Tabela pod formularzem: edycja (kliknij komórkę), wyłączenie (*Aktywna*), usuwanie (zaznacz wiersz → kosz)
+  i **💾 Zapisz zmiany w firmach**. *Strony WWW*: najlepiej podstrona z wydarzeniami (np. `https://firma.pl/wydarzenia/`);
+  przy stronie głównej radar sam szuka linków „webinar / wydarzenia / event” (maks. 3). *LinkedIn* nie jest
+  skanowany (regulamin) — to link do ręcznego sprawdzenia.
+- Przełącznik **„Szukaj firm w agregatorach po nazwie”** (Cele i źródła) wyłącza zapytania z nazwami firm.
 
-- **Klienci docelowi** — dodawanie (pusty wiersz na dole tabeli), edycja, wyłączenie (*Aktywny*),
-  usuwanie (zaznacz wiersz → kosz) i **💾 Zapisz klientów**.
-  - *Strony WWW*: najlepiej **podstrona z wydarzeniami/webinarami** (np. `https://firma.pl/wydarzenia/`).
-    Jeśli podasz stronę główną, radar sam poszuka linków „webinar / wydarzenia / event / konferencje”
-    (maks. 3 podstrony). Kilka adresów oddziel przecinkiem.
-  - *LinkedIn* **nie jest skanowany** (regulamin) — to link do ręcznego sprawdzenia.
-- **Branże / tematyka** (można dopisać własną), **cel miesięczny**, **minimalna ocena NB**
-  (domyślny filtr), **aktywne agregatory**, **powiadomienie systemowe** po przebiegu.
-- Zmiany obowiązują **od następnego przebiegu**.
+### 🏷️ Nisze (tematyka)
+- **➕ Dodaj niszę**: nazwa (np. *Fintech*) + opcjonalne **słowa kluczowe** po przecinku
+  (np. *płatności, BLIK, bankowość cyfrowa*). Nazwa niszy jest zapytaniem w agregatorach, a słowa kluczowe
+  pomagają rozpoznać temat wydarzenia — polska odmiana się liczy („płatności” znajdzie „płatnościach”).
+  Puste słowa = szukaj po samej nazwie.
+- Tabela nisz: włącz/wyłącz, zmień słowa, usuń → **💾 Zapisz zmiany w niszach**. Domyślne nisze:
+  IT, AI, Cloud, HR, Cybersecurity, Data.
 
-Klienci z `config.py → COMPANIES` to tylko dane startowe (wczytywane raz). Potem źródłem prawdy
-jest baza (tabele `target_clients` i `settings`).
+Po dodaniu firmy albo niszy pojawia się przycisk **„🔍 Szukaj teraz: …”**, który od razu szuka tylko dla niej.
 
-**Kiedy wydarzenie jest „trafne”?** Gdy jego tematyka należy do wybranych branż **lub** klient docelowy
-jest organizatorem, partnerem albo prelegentem. Nietrafne są w bazie, ale domyślnie ukryte
+### ⏰ Automatyczne szukanie
+- **Jak często**: *co tydzień* (domyślnie) albo *codziennie*; **dzień tygodnia** (domyślnie poniedziałek).
+  Godzina: 9:00. Zmiana działa od razu — nie trzeba ponownie instalować zadania w Windows.
+
+### 🎯 Cele i źródła
+- **cel miesięczny**, **minimalna ocena NB** (domyślny filtr), **aktywne agregatory**,
+  **szukanie firm w agregatorach**, **powiadomienie systemowe** po przebiegu.
+
+Zmiany w firmach i niszach obowiązują od następnego szukania. Dane startowe (`config.py → COMPANIES`,
+`TOPICS`, `DEFAULT_NICHE_KEYWORDS`) są wczytywane tylko raz — potem źródłem prawdy jest baza.
+
+**Kiedy wydarzenie jest „trafne”?** Gdy dotyczy **aktywnej niszy** **lub** jedna z Twoich firm jest
+organizatorem, partnerem albo prelegentem. Nietrafne są w bazie, ale domyślnie ukryte
 (przełącznik „Pokaż też nietrafne”) i nie są oceniane przez model.
 
 **Licznik „X / 10”** liczy trafne wydarzenia **znalezione w bieżącym miesiącu kalendarzowym**
@@ -104,9 +124,10 @@ Inne przydatne opcje:
 | Polecenie | Działanie |
 |---|---|
 | `run_agent.py` | pełny przebieg teraz |
-| `run_agent.py --company Comarch` | tylko jeden klient docelowy (bez agregatorów) |
-| `run_agent.py --if-needed` | tylko jeśli dziś nie było udanego przebiegu i jest po 9:00 (tak wywołuje harmonogram) |
-| `run_agent.py --force` | ręcznie, niezależnie od `--if-needed` (tak wywołuje przycisk w dashboardzie) |
+| `run_agent.py --company Comarch` | tylko jedna firma (jej strony + agregatory po nazwie) |
+| `run_agent.py --niche Fintech` | tylko jedna nisza (agregatory) |
+| `run_agent.py --if-needed` | tylko jeśli od ostatniego terminu (domyślnie pon. 9:00) nie było udanego pełnego przebiegu (tak wywołuje harmonogram) |
+| `run_agent.py --force` | ręcznie, niezależnie od `--if-needed` (tak wywołuje „🔍 Szukaj teraz”) |
 
 ---
 
@@ -115,29 +136,34 @@ Inne przydatne opcje:
 - **Windows:** dwuklik na skrócie „Webinar Radar” na pulpicie albo `start_dashboard.bat`.
 - **macOS/Linux:** `./start_dashboard.sh`.
 
-Przeglądarka otworzy się na <http://localhost:8501>. Dashboard nie musi być włączony o 9:00 —
-przebieg działa niezależnie, a dashboard tylko czyta bazę.
+Przeglądarka otworzy się na <http://localhost:8501>. Dashboard nie musi być włączony w czasie
+automatycznego szukania — przebieg działa niezależnie, a dashboard tylko czyta bazę.
 
 Zakładki: 🔥 Dzisiaj · 🆕 Nowe · 🔄 Zmiany · 📅 Najbliższe 7 dni · 🎤 Udział klientów jako prelegentów ·
 ❓ Zapowiedzi bez daty · 📚 Historia firmy · ⚙️ Ustawienia. Filtry w panelu bocznym działają we wszystkich
-zakładkach. Przycisk **„Uruchom przebieg teraz”** (Ustawienia) startuje przebieg w tle i pokazuje postęp.
+zakładkach. Na górze każdej zakładki jest **„🔍 Szukaj teraz”** z wyborem zakresu (*Wszystko*,
+*Firma: …*, *Nisza: …*) — szuka w tle poza harmonogramem i pokazuje postęp. Szukanie zawężone do firmy
+lub niszy nie zastępuje cotygodniowego pełnego przebiegu.
 
 ---
 
 ## 6. Harmonogram i nadrabianie zaległości
 
-Harmonogram wywołuje `run_agent.py --if-needed` kilka razy dziennie, ale **przebieg wykona się najwyżej
-raz dziennie** (pierwszy udany po 9:00, czas warszawski). Pozostałe wywołania kończą się od razu,
-bez kosztów.
+Zadanie systemowe tylko **sprawdza**, czy szukanie jest należne (codziennie o 9:00, co godzinę do 21:00,
+przy logowaniu i odblokowaniu) — te sprawdzenia kończą się od razu i nic nie kosztują. O tym, czy szukać,
+decyduje `run_agent.py --if-needed`: **raz na cykl** (domyślnie tydzień od poniedziałku 9:00, czas warszawski),
+a pominięty termin nadrabia przy najbliższej okazji.
 
-| Sytuacja | Co się dzieje |
+| Sytuacja (ustawienie: co tydzień, poniedziałek) | Co się dzieje |
 |---|---|
-| Komputer włączony o 9:00 | przebieg o 9:00 |
-| Komputer wyłączony o 9:00, włączasz o 11:00 | przebieg ~2 min po zalogowaniu |
-| Komputer uśpiony o 9:00, wybudzasz o 10:30 | przebieg po wybudzeniu/odblokowaniu (StartWhenAvailable + wyzwalacz odblokowania) |
-| Logujesz się o 8:30 | nic (przed 9:00), przebieg o 9:00 |
-| O 9:00 brak internetu | wszystkie źródła niedostępne → status „błąd” → ponowienie co godzinę (do 21:00) i przy odblokowaniu |
-| Drugi raz tego samego dnia | `--if-needed` kończy się od razu |
+| Komputer włączony w poniedziałek o 9:00 | szukanie o 9:00 |
+| W poniedziałek komputer wyłączony, włączasz we wtorek | szukanie ~2 min po zalogowaniu we wtorek |
+| Komputer uśpiony o 9:00, wybudzasz o 10:30 | szukanie po wybudzeniu/odblokowaniu |
+| W poniedziałek o 9:00 brak internetu | wszystkie źródła niedostępne → status „błąd” → ponowienie co godzinę (do 21:00) i przy odblokowaniu |
+| Wtorek–niedziela po udanym szukaniu | nic — następne w kolejny poniedziałek |
+| Klikasz „🔍 Szukaj teraz” w środę | szuka od razu; nie zmienia terminu cotygodniowego (pełne „Wszystko” liczy się jako przebieg tego tygodnia) |
+
+Częstotliwość (*co tydzień* / *codziennie*) i dzień tygodnia zmieniasz w **⚙️ Ustawienia → Automatyczne szukanie**.
 
 **Windows — szczegóły zadania „WebinarRadar”:** wyzwalacze *codziennie 9:00 (powtarzaj co 1 h przez 12 h)*,
 *przy logowaniu*, *przy odblokowaniu*; „uruchom jak najszybciej po pominięciu zaplanowanego startu”;
@@ -146,7 +172,7 @@ dozwolone na baterii; tylko gdy użytkownik jest zalogowany (bez zapisywania has
 
 ### Sprawdzenie harmonogramu
 
-- dashboard → ⚙️ Ustawienia → **Harmonogram** (zarejestrowany?, ostatni i następny przebieg),
+- dashboard → ⚙️ Ustawienia → **Automatyczne szukanie** (zadanie zarejestrowane?, ostatni i następny przebieg),
 - Windows: `taskschd.msc` → *Biblioteka Harmonogramu zadań* → **WebinarRadar**, albo
   ```powershell
   Get-ScheduledTask WebinarRadar | Get-ScheduledTaskInfo
@@ -170,7 +196,8 @@ Usunięcie harmonogramu nie usuwa bazy ani ustawień.
 
 ## 7. Koszty
 
-Docelowo **ok. 1–3 USD miesięcznie** (cel ≤ 3–5 USD). Jak to osiągamy:
+Przy szukaniu co tydzień: **zwykle poniżej 1–2 USD miesięcznie** (cel ≤ 3–5 USD); każda dodatkowa firma lub
+nisza to kilka zapytań w agregatorach na przebieg, a „🔎 Znajdź stronę” — kilka centów jednorazowo. Jak to osiągamy:
 
 - strona, której treść się nie zmieniła (hash oczyszczonego tekstu), **nie jest wysyłana do modelu**,
 - strony z danymi strukturalnymi `schema.org/Event` (JSON-LD) są czytane w kodzie — bez modelu,
@@ -178,7 +205,8 @@ Docelowo **ok. 1–3 USD miesięcznie** (cel ≤ 3–5 USD). Jak to osiągamy:
 - ekstrakcja: `claude-haiku-5-5`; ocena New Business: `claude-sonnet-5-5` **tylko dla trafnych, nowych
   lub zmienionych** wydarzeń, wsadowo (do 10 wydarzeń w jednym zapytaniu), obie z `effort=low`,
 - limit `MAX_API_CALLS_PER_RUN = 150` wywołań na przebieg (reszta czeka na następny przebieg),
-- liczba wywołań, tokeny i szacowany koszt każdego przebiegu → ⚙️ Ustawienia → **Koszty API**.
+- liczba wywołań, tokeny i szacowany koszt każdego przebiegu oraz każdego szukania strony firmy
+  → ⚙️ Ustawienia → **Koszty API**.
 
 Ocena Sonnetem ma włączony mechanizm *server-side fallback*: jeśli model odmówi odpowiedzi z powodów
 bezpieczeństwa, API samo ponowi zapytanie na modelu zapasowym.
@@ -194,12 +222,13 @@ Wszystkie przebiegi (także z harmonogramu) logują się do **`logs/agent.log`**
 | **INSTALUJ.bat: „Nie znaleziono Pythona”** | Odpowiedz **T** na pytanie o automatyczną instalację. Bez `winget`: uruchom instalator z python.org (nie tylko pobierz), potem ponownie `INSTALUJ.bat`. |
 | **INSTALUJ.bat: „Brak plików projektu”** | ZIP nie jest rozpakowany: prawy klik na `.zip` → *Wyodrębnij wszystkie* i uruchom `INSTALUJ.bat` z nowego folderu. |
 | **Instalacja kończy się błędem** | Pełny zapis jest w **`logs\install.log`** (bez klucza API) — tam szukaj przyczyny albo wklej go do zgłoszenia. |
-| **Komputer był uśpiony / wyłączony o 9:00** | Nic — przebieg nadrobi się po zalogowaniu/odblokowaniu (sekcja 6). Chcesz punktualnie? Zarejestruj z `-WakeToRun`. |
+| **Komputer był uśpiony / wyłączony w dniu szukania** | Nic — szukanie nadrobi się po zalogowaniu/odblokowaniu (sekcja 6). Chcesz punktualnie? Zarejestruj z `-WakeToRun`. |
 | **Brak internetu** | Przebieg kończy się statusem „błąd” i zostanie ponowiony (co godzinę do 21:00, przy odblokowaniu). Częściowe awarie źródeł widać w nagłówku dashboardu. |
 | **Źródło niedostępne / HTTP 403** | Niektóre serwisy blokują automaty — źródło dostaje status błędu, reszta przebiegu działa. Sprawdź adres w przeglądarce; ewentualnie wyłącz agregator w Ustawieniach. |
 | **„Zablokowane przez robots.txt”** | Strona zabrania automatycznego pobierania — radar to respektuje. Podaj inną podstronę lub sprawdzaj ręcznie. |
 | **Zmieniła się struktura strony** | Ekstrakcja oparta jest na tekście, więc zwykle działa dalej. Dla agregatorów popraw `content_selector` / `link_selector` w `config.py → AGGREGATORS` (F12 w przeglądarce). Strony generowane w całości przez JavaScript nie są obsługiwane — podaj adres podstrony z treścią lub wyłącz źródło. |
-| **Brak wydarzeń z firmy** | Wskaż podstronę z wydarzeniami zamiast strony głównej (Ustawienia → Klienci docelowi). |
+| **Brak wydarzeń z firmy** | Wskaż podstronę z wydarzeniami zamiast strony głównej albo użyj **🔎 Znajdź stronę** (Ustawienia → Firmy). |
+| **„Znajdź stronę” nic nie znalazł** | Firma i tak jest szukana w agregatorach po nazwie; adres możesz wpisać ręcznie w tabeli firm. |
 | **„Brak ANTHROPIC_API_KEY” / „Nieprawidłowy klucz API”** | Uzupełnij `.env` (sekcja 2). |
 | **Przebieg „w toku” od dawna** | Proces został przerwany (np. wyłączenie komputera). Następny przebieg uruchomi się normalnie — blokada `run.lock` zwalnia się automatycznie. |
 | **Dashboard nie startuje** | Uruchom `start_dashboard.bat` z terminala i przeczytaj komunikat; port 8501 zajęty → Streamlit użyje 8502. |
@@ -224,10 +253,12 @@ i wypełnionej bazie (`streamlit.testing`).
 config.py         konfiguracja i dane startowe (COMPANIES, AGGREGATORS, TOPICS, NB_PROFILE, statusy, modele, limity)
 dates.py          daty PL/EN, strefy czasowe, statusy czasowe (w kodzie, nie w modelu)
 costs.py          cennik modeli, licznik wywołań i kosztu
-database.py       SQLite (WAL): events, event_changes, runs, source_status, target_clients, settings, page_hashes
+database.py       SQLite (WAL): events, event_changes, runs, source_status, target_clients, niches, settings,
+                  page_hashes, api_usage (+ automatyczna migracja starszej bazy)
 scraper.py        scrapling Fetcher, robots.txt, opóźnienia, czyszczenie HTML, JSON-LD, hash treści
 processor.py      Claude (structured outputs + Pydantic), dedup, zmiany, trafność, ocena NB
-run_agent.py      orkiestrator (--dry-run, --company, --if-needed, --force), blokada, logi
+run_agent.py      orkiestrator (--dry-run, --company, --niche, --if-needed, --force), blokada, logi
+company_finder.py szukanie podstrony wydarzeń firmy (Claude + wyszukiwarka), podpowiedź do zatwierdzenia
 dashboard.py      Streamlit
 install.py        jednorazowa instalacja (log: logs/install.log)
 INSTALUJ.bat      instalacja dwuklikiem (tools/instaluj.ps1: szuka/instaluje Pythona, uruchamia install.py)

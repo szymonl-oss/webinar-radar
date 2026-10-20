@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -42,10 +42,59 @@ def test_seed_defaults_once(db_path):
 
 
 def test_settings_roundtrip(db):
-    db.set_setting(config.SETTING_TOPICS, ["AI", "Fintech"])
+    db.set_setting(config.SETTING_FREQUENCY, config.FREQ_DAILY)
     db.set_setting(config.SETTING_MONTHLY_TARGET, 12)
     s = db.get_settings()
-    assert s[config.SETTING_TOPICS] == ["AI", "Fintech"] and s[config.SETTING_MONTHLY_TARGET] == 12
+    assert s[config.SETTING_FREQUENCY] == config.FREQ_DAILY and s[config.SETTING_MONTHLY_TARGET] == 12
+    assert s[config.SETTING_RUN_WEEKDAY] == 0 and s[config.SETTING_SEARCH_COMPANIES] is True
+
+
+def test_default_niches_seeded_with_keywords(db):
+    niches = {n["nazwa"]: n for n in db.list_niches()}
+    assert set(niches) == set(config.TOPICS) and all(n["aktywna"] for n in niches.values())
+    assert "sztuczna inteligencja" in niches["AI"]["slowa_kluczowe"]
+
+
+def test_niches_crud(db):
+    nid = db.add_niche("Fintech", "fintech, płatności; BLIK\nfintech")
+    n = next(x for x in db.list_niches() if x["id"] == nid)
+    assert n["slowa_kluczowe"] == ["fintech", "płatności", "BLIK"]
+    with pytest.raises(ValueError):
+        db.add_niche("fintech")  # bez względu na wielkość liter
+    with pytest.raises(ValueError):
+        db.add_niche("  ")
+    db.update_niche(nid, aktywna=False, slowa_kluczowe=["płatności"])
+    assert nid not in [x["id"] for x in db.list_niches(active_only=True)]
+    with pytest.raises(ValueError):
+        db.update_niche(nid, nazwa="AI")
+    db.delete_niche(nid)
+    assert nid not in [x["id"] for x in db.list_niches()]
+
+
+def test_migration_from_legacy_topics_and_old_runs_table(db_path):
+    import sqlite3
+
+    conn = sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE settings (klucz TEXT PRIMARY KEY, wartosc TEXT NOT NULL);
+        INSERT INTO settings VALUES ('branze', '["AI", "Fintech"]');
+        CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT NOT NULL, finished_at TEXT,
+            status TEXT NOT NULL, trigger TEXT, nowe INTEGER NOT NULL DEFAULT 0, zmienione INTEGER NOT NULL DEFAULT 0,
+            api_calls INTEGER NOT NULL DEFAULT 0, tokens_in INTEGER NOT NULL DEFAULT 0,
+            tokens_out INTEGER NOT NULL DEFAULT 0, koszt_usd REAL NOT NULL DEFAULT 0, etap TEXT,
+            postep REAL NOT NULL DEFAULT 0, komunikat TEXT);
+        INSERT INTO runs(started_at, status, trigger) VALUES ('2026-10-19T09:00:00+02:00', 'ok', 'harmonogram');
+    """)
+    conn.commit()
+    conn.close()
+    db = Database(db_path)
+    niches = {n["nazwa"]: n["aktywna"] for n in db.list_niches()}
+    assert niches["AI"] and niches["Fintech"] and not niches["HR"]  # wyłączone branże zostają wyłączone
+    assert db.list_runs()[0]["zakres"] == config.SCOPE_FULL
+    db.close()
+    db = Database(db_path)  # migracja tylko raz
+    assert len(db.list_niches()) == len(niches)
+    db.close()
 
 
 def test_clients_crud(db):
@@ -75,10 +124,11 @@ def test_events_json_and_changes(db):
 def test_runs_and_if_needed_helpers(db):
     rid = db.start_run(config.TRIGGER_SCHEDULE)
     assert db.latest_run()["status"] == config.RUN_RUNNING
-    today = now_iso()[:10]
-    assert not db.has_successful_run_on(today)
+    hour_ago = datetime.now(WARSAW) - timedelta(hours=1)
+    assert not db.has_successful_full_run_since(hour_ago)
     db.finish_run(rid, config.RUN_PARTIAL, nowe=2, api_calls=3, koszt_usd=0.01)
-    assert db.has_successful_run_on(today)
+    assert db.has_successful_full_run_since(hour_ago)
+    assert not db.has_successful_full_run_since(datetime.now(WARSAW) + timedelta(minutes=5))
     assert db.last_successful_run()["id"] == rid
     dry = db.start_run(config.TRIGGER_DRY_RUN)
     db.finish_run(dry, config.RUN_OK)
@@ -100,6 +150,14 @@ def test_monthly_relevant_count(db):
     db.insert_event(_event("b", first_seen="2026-10-03T09:00:00+02:00", trafne=False))
     db.insert_event(_event("c", first_seen="2026-09-30T23:00:00+02:00"))
     assert db.monthly_relevant_count(now) == 1
+
+
+def test_monthly_cost_includes_api_usage(db):
+    rid = db.start_run(config.TRIGGER_MANUAL)
+    db.finish_run(rid, config.RUN_OK, koszt_usd=0.10)
+    db.record_api_usage("strona firmy: ACME", "claude-sonnet-5-5", 1000, 200, 0.03)
+    assert db.monthly_cost() == pytest.approx(0.13)
+    assert db.list_api_usage()[0]["cel"] == "strona firmy: ACME"
 
 
 def test_page_hash(db):

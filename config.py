@@ -25,6 +25,12 @@ FIXTURES_DIR = BASE_DIR / "tests" / "fixtures"
 
 TIMEZONE = "Europe/Warsaw"
 RUN_HOUR = 9
+# Cykliczne szukanie: co tydzień (domyślnie) albo codziennie — zmienisz w dashboardzie (⚙️ Ustawienia).
+FREQ_WEEKLY = "co tydzień"
+FREQ_DAILY = "codziennie"
+FREQUENCIES = [FREQ_WEEKLY, FREQ_DAILY]
+RUN_WEEKDAY = 0  # 0 = poniedziałek … 6 = niedziela
+WEEKDAY_NAMES = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
 UPCOMING_DAYS = 7
 HISTORY_DAYS = 90
 MONTHLY_TARGET = 10
@@ -96,18 +102,24 @@ AGGREGATORS: list[dict] = [
     },
 ]
 
-# --- Tematyka i profil NB ------------------------------------------------------------------
+# --- Nisze (tematyka) i profil NB -----------------------------------------------------------
+# Dane startowe — potem nisze dodajesz/edytujesz w dashboardzie (tabela `niches`).
+# Słowa kluczowe służą do rozpoznawania tematu (polska odmiana: dopasowanie po początku słowa).
+# Nazwa niszy jest zapytaniem w agregatorach. Puste słowa kluczowe = szukaj po samej nazwie.
 
 TOPICS = ["IT", "AI", "Cloud", "HR", "Cybersecurity", "Data"]
 
-# Słowa używane w zapytaniach do agregatorów dla danej branży (własne branże → sama nazwa).
-TOPIC_QUERIES = {
-    "IT": "it",
-    "AI": "sztuczna inteligencja",
-    "Cloud": "cloud",
-    "HR": "hr",
-    "Cybersecurity": "cyberbezpieczenstwo",
-    "Data": "data",
+DEFAULT_NICHE_KEYWORDS: dict[str, list[str]] = {
+    "IT": ["software", "oprogramowanie", "programowanie", "devops", "transformacja cyfrowa", "cyfryzacja",
+           "informatyka", "erp"],
+    "AI": ["ai", "sztuczna inteligencja", "machine learning", "uczenie maszynowe", "llm", "genai",
+           "generatywna", "copilot", "chatgpt"],
+    "Cloud": ["cloud", "chmura", "chmurowy", "azure", "aws", "gcp", "google cloud", "kubernetes", "saas", "finops"],
+    "HR": ["hr", "rekrutacja", "kadry", "employer branding", "talent", "zasoby ludzkie"],
+    "Cybersecurity": ["cyberbezpieczeństwo", "cybersecurity", "bezpieczeństwo", "security", "ransomware",
+                      "nis2", "dora", "soc"],
+    "Data": ["analityka danych", "analytics", "big data", "data science", "data engineering", "power bi",
+             "hurtownia danych", "danych", "bi"],
 }
 
 # TODO: uzupełnij — co sprzedajemy, komu, jakie problemy klientów rozwiązujemy.
@@ -155,24 +167,34 @@ TRIGGER_SCHEDULE = "harmonogram"
 TRIGGER_MANUAL = "ręczny"
 TRIGGER_DRY_RUN = "dry-run"
 
+# Zakres przebiegu: tylko pełny przebieg liczy się jako „cykliczny” dla --if-needed.
+SCOPE_FULL = "pełny"
+SCOPE_COMPANY = "firma"
+SCOPE_NICHE = "nisza"
+
 # Pola, których zmiana trafia do event_changes („data” i „godzina” liczone z data_start w Warsaw).
 TRACKED_FIELDS = ["data", "godzina", "prowadzacy", "link_zapisy"]
 FIELD_LABELS = {"data": "Data", "godzina": "Godzina", "prowadzacy": "Prowadzący", "link_zapisy": "Link do zapisów"}
 
 # --- Ustawienia w bazie (klucze tabeli `settings`) -----------------------------------------
 
-SETTING_TOPICS = "branze"
+LEGACY_SETTING_TOPICS = "branze"  # dawna lista branż — migrowana do tabeli `niches`
 SETTING_MONTHLY_TARGET = "monthly_target"
 SETTING_MIN_NB = "min_ocena_nb"
 SETTING_AGGREGATORS = "aktywne_agregatory"
 SETTING_NOTIFICATIONS = "powiadomienia"
+SETTING_FREQUENCY = "czestotliwosc"
+SETTING_RUN_WEEKDAY = "dzien_tygodnia"
+SETTING_SEARCH_COMPANIES = "szukaj_firm_w_agregatorach"
 
 DEFAULT_SETTINGS = {
-    SETTING_TOPICS: list(TOPICS),
     SETTING_MONTHLY_TARGET: MONTHLY_TARGET,
     SETTING_MIN_NB: 0,
     SETTING_AGGREGATORS: [a["nazwa"] for a in AGGREGATORS if a.get("aktywny", True)],
     SETTING_NOTIFICATIONS: False,
+    SETTING_FREQUENCY: FREQ_WEEKLY,
+    SETTING_RUN_WEEKDAY: RUN_WEEKDAY,
+    SETTING_SEARCH_COMPANIES: True,
 }
 
 # --- Modele i limity kosztów ---------------------------------------------------------------
@@ -183,6 +205,11 @@ EFFORT_EXTRACT = "low"
 EFFORT_SCORE = "low"
 MAX_TOKENS_EXTRACT = 8000
 MAX_TOKENS_SCORE = 8000
+# Szukanie podstrony wydarzeń firmy (jednorazowo przy dodawaniu firmy): Claude + wyszukiwarka internetowa.
+MODEL_FINDER = "claude-sonnet-5-5"
+EFFORT_FINDER = "low"
+MAX_TOKENS_FINDER = 4000
+FINDER_MAX_SEARCHES = 3
 MAX_API_CALLS_PER_RUN = 150
 SCORE_BATCH_SIZE = 10
 

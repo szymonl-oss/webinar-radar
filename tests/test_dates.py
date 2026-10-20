@@ -5,6 +5,7 @@ import pytest
 import config
 from dates import (
     WARSAW,
+    last_due_time,
     month_bounds,
     next_run_time,
     parse_date,
@@ -143,6 +144,34 @@ def test_month_bounds_december():
     assert start == datetime(2026, 12, 1, tzinfo=WARSAW) and end == datetime(2027, 1, 1, tzinfo=WARSAW)
 
 
-def test_next_run_time():
-    assert next_run_time(datetime(2026, 10, 20, 8, 0, tzinfo=WARSAW)).day == 20
-    assert next_run_time(datetime(2026, 10, 20, 9, 0, tzinfo=WARSAW)).day == 21
+def test_next_run_time_daily():
+    assert next_run_time(datetime(2026, 10, 20, 8, 0, tzinfo=WARSAW), config.FREQ_DAILY).day == 20
+    assert next_run_time(datetime(2026, 10, 20, 9, 0, tzinfo=WARSAW), config.FREQ_DAILY).day == 21
+
+
+# 20.10.2026 to wtorek; domyślny termin tygodniowy: poniedziałek 9:00
+@pytest.mark.parametrize(
+    "now,expected",
+    [
+        (datetime(2026, 10, 19, 8, 59, tzinfo=WARSAW), datetime(2026, 10, 12, 9, tzinfo=WARSAW)),  # pon. przed 9:00
+        (datetime(2026, 10, 19, 9, 0, tzinfo=WARSAW), datetime(2026, 10, 19, 9, tzinfo=WARSAW)),   # pon. 9:00
+        (datetime(2026, 10, 20, 7, 0, tzinfo=WARSAW), datetime(2026, 10, 19, 9, tzinfo=WARSAW)),   # wtorek rano
+        (datetime(2026, 10, 25, 23, 0, tzinfo=WARSAW), datetime(2026, 10, 19, 9, tzinfo=WARSAW)),  # niedziela
+    ],
+)
+def test_last_due_time_weekly(now, expected):
+    assert last_due_time(now) == expected
+
+
+def test_weekly_custom_weekday_and_next_run():
+    now = datetime(2026, 10, 20, 12, 0, tzinfo=WARSAW)  # wtorek
+    assert last_due_time(now, config.FREQ_WEEKLY, 4) == datetime(2026, 10, 16, 9, tzinfo=WARSAW)  # piątek
+    assert next_run_time(now) == datetime(2026, 10, 26, 9, tzinfo=WARSAW)
+    assert next_run_time(now, config.FREQ_WEEKLY, 1) == datetime(2026, 10, 27, 9, tzinfo=WARSAW)
+
+
+def test_weekly_slot_across_dst_change():
+    # 26.10.2026 (pon.) jest już w czasie zimowym — termin nadal 9:00 czasu lokalnego
+    nxt = next_run_time(datetime(2026, 10, 21, 12, 0, tzinfo=WARSAW))
+    assert nxt.hour == 9 and nxt.utcoffset() == timedelta(hours=1)
+    assert last_due_time(datetime(2026, 10, 21, 12, 0, tzinfo=WARSAW)).utcoffset() == timedelta(hours=2)

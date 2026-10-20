@@ -20,6 +20,8 @@ from processor import (
     chunk_text,
     find_clients,
     make_dedup_key,
+    niche_hints,
+    niches_from_text,
 )
 from scraper import PageResult, Source
 
@@ -105,6 +107,51 @@ def test_relevance_rules():
     assert speaker.trafne and speaker.klient_prelegentem
     inactive = assess_relevance({"firma": "Nieaktywny", "tematyka": []}, ["AI"], clients)
     assert not inactive.trafne
+
+
+NICHES = [{"nazwa": k, "slowa_kluczowe": v} for k, v in config.DEFAULT_NICHE_KEYWORDS.items()] + [
+    {"nazwa": "Fintech", "slowa_kluczowe": ["fintech", "płatności", "BLIK"]},
+    {"nazwa": "Insurtech", "slowa_kluczowe": []},
+]
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Migracja do chmury i bezpieczeństwa danych", ["Cloud", "Cybersecurity", "Data"]),
+        ("Sztuczną inteligencją w HR", ["AI", "HR"]),
+        ("Płatnościach mobilnych BLIK", ["Fintech"]),
+        ("Insurtech Summit 2026", ["Insurtech"]),  # brak słów kluczowych → nazwa niszy
+        ("Data wydarzenia: 12.11, w danym dniu", []),  # „data” = termin, nie nisza Data
+        ("Is it worth it?", []),
+        ("Kurs gotowania", []),
+    ],
+)
+def test_niches_from_text_polish_inflection(text, expected):
+    assert niches_from_text(text, NICHES) == expected
+
+
+def test_niche_hints_for_prompt():
+    hints = niche_hints([{"nazwa": "Fintech", "slowa_kluczowe": ["fintech", "płatności"]}, {"nazwa": "Insurtech"}])
+    assert hints == "  - Fintech (płatności)\n  - Insurtech"
+
+
+def test_custom_niche_drives_relevance(db):
+    db.add_niche("Fintech", "płatności, BLIK")
+    llm = StubLLM([ev(firma="Fintech Hub", tytul="Płatności BLIK 2027", tematyka=["Fintech"], link_zapisy="https://x.pl/1")])
+    p = make_proc(db, llm)
+    p.process_pages([page(src=AGG_SRC)])
+    e = db.list_events()[0]
+    assert e["tematyka"] == ["Fintech"] and e["trafne"] == 1
+
+
+def test_inactive_niche_is_tagged_but_not_relevant(db):
+    hr = next(n for n in db.list_niches() if n["nazwa"] == "HR")
+    db.update_niche(hr["id"], aktywna=False)
+    llm = StubLLM([ev(firma="Agencja", tytul="Employer branding", tematyka=["HR"], prowadzacy=[], link_zapisy="https://x.pl/2")])
+    make_proc(db, llm).process_pages([page(src=AGG_SRC)])
+    e = db.list_events()[0]
+    assert e["tematyka"] == ["HR"] and e["trafne"] == 0
 
 
 def test_chunk_text_limits():
@@ -258,7 +305,7 @@ def _bad_json():
 def test_claude_extract_valid_json():
     client, msgs = fake_client([_resp(ExtractionResult(wydarzenia=[ev()]))])
     tracker = UsageTracker()
-    out = ClaudeLLM(tracker, client).extract(page(), config.TOPICS)
+    out = ClaudeLLM(tracker, client).extract(page(), NICHES)
     assert out[0].tytul == "Webinar: AI w bankowości"
     call = msgs.calls[0]
     assert call["model"] == config.MODEL_EXTRACT and call["output_format"] is ExtractionResult
@@ -270,21 +317,21 @@ def test_claude_extract_invalid_json_retried_once():
     good = _resp(ExtractionResult(wydarzenia=[ev()]))
     client, msgs = fake_client([_bad_json, good])
     tracker = UsageTracker()
-    out = ClaudeLLM(tracker, client).extract(page(), config.TOPICS)
+    out = ClaudeLLM(tracker, client).extract(page(), NICHES)
     assert len(out) == 1 and len(msgs.calls) == 2 and tracker.calls == 2
 
 
 def test_claude_extract_invalid_twice_raises():
     client, msgs = fake_client([_bad_json, _resp(None, text="to nie jest JSON")])
     with pytest.raises(InvalidModelResponse):
-        ClaudeLLM(UsageTracker(), client).extract(page(), config.TOPICS)
+        ClaudeLLM(UsageTracker(), client).extract(page(), NICHES)
     assert len(msgs.calls) == 2
 
 
 def test_claude_text_block_fallback_and_refusal():
     text = ExtractionResult(wydarzenia=[ev()]).model_dump_json()
     client, _ = fake_client([_resp(None, stop="refusal"), _resp(None, text=text)])
-    assert len(ClaudeLLM(UsageTracker(), client).extract(page(), config.TOPICS)) == 1
+    assert len(ClaudeLLM(UsageTracker(), client).extract(page(), NICHES)) == 1
 
 
 def test_claude_score_uses_sonnet_with_fallback():

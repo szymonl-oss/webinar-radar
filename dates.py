@@ -287,10 +287,22 @@ def month_bounds(now: datetime | None = None) -> tuple[datetime, datetime]:
     return start, nxt
 
 
-def next_run_time(now: datetime | None = None) -> datetime:
-    """Najbliższe zaplanowane uruchomienie o RUN_HOUR (Warsaw)."""
+def last_due_time(now: datetime | None = None, frequency: str = config.FREQ_WEEKLY,
+                  weekday: int = config.RUN_WEEKDAY) -> datetime:
+    """Ostatni termin cyklicznego przebiegu (≤ now), np. ostatni poniedziałek 9:00 (Warsaw)."""
     now = to_warsaw(now or now_warsaw())
-    candidate = datetime.combine(now.date(), time(config.RUN_HOUR), tzinfo=WARSAW)
-    if now >= candidate:
-        candidate = datetime.combine(now.date() + timedelta(days=1), time(config.RUN_HOUR), tzinfo=WARSAW)
-    return candidate
+    if frequency == config.FREQ_DAILY:
+        day = now.date() if now.hour >= config.RUN_HOUR else now.date() - timedelta(days=1)
+    else:
+        day = now.date() - timedelta(days=(now.weekday() - int(weekday)) % 7)
+        if day == now.date() and now.hour < config.RUN_HOUR:
+            day -= timedelta(days=7)
+    return datetime.combine(day, time(config.RUN_HOUR), tzinfo=WARSAW)
+
+
+def next_run_time(now: datetime | None = None, frequency: str = config.FREQ_WEEKLY,
+                  weekday: int = config.RUN_WEEKDAY) -> datetime:
+    """Najbliższy przyszły termin cyklicznego przebiegu (Warsaw)."""
+    last = last_due_time(now, frequency, weekday)
+    step = 1 if frequency == config.FREQ_DAILY else 7
+    return datetime.combine(last.date() + timedelta(days=step), time(config.RUN_HOUR), tzinfo=WARSAW)

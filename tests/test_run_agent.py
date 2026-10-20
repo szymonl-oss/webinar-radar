@@ -15,46 +15,64 @@ def db(db_path):
     d.close()
 
 
-def _successful_run(db, trigger=config.TRIGGER_SCHEDULE, status=config.RUN_OK):
-    rid = db.start_run(trigger)
+# --- --if-needed (domyślnie co tydzień, poniedziałek 9:00) ------------------------------------
+# 19.10.2026 = poniedziałek, 20.10 = wtorek
+
+MON_0859 = datetime(2026, 10, 19, 8, 59, tzinfo=WARSAW)
+MON_0900 = datetime(2026, 10, 19, 9, 0, tzinfo=WARSAW)
+TUE_0800 = datetime(2026, 10, 20, 8, 0, tzinfo=WARSAW)
+
+
+def _run_at(db, when, trigger=config.TRIGGER_SCHEDULE, status=config.RUN_OK, zakres=config.SCOPE_FULL):
+    rid = db.start_run(trigger, zakres)
+    db.conn.execute("UPDATE runs SET started_at=? WHERE id=?", (when.isoformat(), rid))
+    db.conn.commit()
     db.finish_run(rid, status)
     return rid
 
 
-# --- --if-needed -----------------------------------------------------------------------------
+def test_weekly_runs_at_due_time(db):
+    _run_at(db, datetime(2026, 10, 12, 9, 5, tzinfo=WARSAW))  # przebieg z poprzedniego tygodnia
+    assert not run_agent.should_run_now(db, MON_0859)[0]  # przed terminem
+    assert run_agent.should_run_now(db, MON_0900)[0]  # termin
 
 
-def test_if_needed_before_run_hour(db):
-    ok, reason = run_agent.should_run_today(db, datetime(2026, 10, 20, 8, 59, tzinfo=WARSAW))
-    assert not ok and "przed" in reason
+def test_weekly_catch_up_after_missed_monday(db):
+    _run_at(db, datetime(2026, 10, 12, 9, 5, tzinfo=WARSAW))
+    ok, reason = run_agent.should_run_now(db, TUE_0800)  # komputer był wyłączony w poniedziałek
+    assert ok and "19.10" in reason
 
 
-def test_if_needed_after_run_hour_without_run(db):
-    ok, _ = run_agent.should_run_today(db, datetime(2026, 10, 20, 9, 0, tzinfo=WARSAW))
-    assert ok
+def test_weekly_no_second_run_in_same_week(db):
+    _run_at(db, datetime(2026, 10, 20, 8, 10, tzinfo=WARSAW))  # nadrobiony we wtorek
+    for when in (datetime(2026, 10, 21, 9, 0, tzinfo=WARSAW), datetime(2026, 10, 25, 22, 0, tzinfo=WARSAW)):
+        ok, reason = run_agent.should_run_now(db, when)
+        assert not ok and "26.10" in reason
 
 
-def test_if_needed_already_ran_today(db, monkeypatch):
-    _successful_run(db, status=config.RUN_PARTIAL)
-    today = run_agent.now_warsaw()
-    ok, reason = run_agent.should_run_today(db, today.replace(hour=max(today.hour, config.RUN_HOUR)))
-    assert not ok and "dziś" in reason
+def test_narrow_failed_and_dry_runs_do_not_count(db):
+    _run_at(db, MON_0900, zakres=config.SCOPE_COMPANY)
+    _run_at(db, MON_0900, trigger=config.TRIGGER_DRY_RUN)
+    _run_at(db, MON_0900, status=config.RUN_ERROR)
+    assert run_agent.should_run_now(db, TUE_0800)[0]
+    _run_at(db, MON_0900, status=config.RUN_PARTIAL)
+    assert not run_agent.should_run_now(db, TUE_0800)[0]
 
 
-def test_if_needed_ignores_failed_and_dry_runs(db):
-    rid = db.start_run(config.TRIGGER_SCHEDULE)
-    db.finish_run(rid, config.RUN_ERROR)
-    _successful_run(db, trigger=config.TRIGGER_DRY_RUN)
-    now = run_agent.now_warsaw()
-    ok, _ = run_agent.should_run_today(db, now.replace(hour=max(now.hour, config.RUN_HOUR)))
-    assert ok
+def test_daily_frequency_and_custom_weekday(db):
+    db.set_setting(config.SETTING_FREQUENCY, config.FREQ_DAILY)
+    _run_at(db, MON_0900)
+    assert not run_agent.should_run_now(db, TUE_0800)[0]  # wtorek przed 9:00, poniedziałek zrobiony
+    assert run_agent.should_run_now(db, datetime(2026, 10, 20, 9, 0, tzinfo=WARSAW))[0]
+    db.set_setting(config.SETTING_FREQUENCY, config.FREQ_WEEKLY)
+    db.set_setting(config.SETTING_RUN_WEEKDAY, 4)  # piątek
+    assert not run_agent.should_run_now(db, TUE_0800)[0]  # ostatni termin: pt 16.10, a przebieg był 19.10
 
 
 def test_main_if_needed_exits_zero_without_new_run(db_path, monkeypatch):
     db = Database(db_path)
-    _successful_run(db)
+    _run_at(db, run_agent.now_warsaw())
     db.close()
-    monkeypatch.setattr(run_agent, "now_warsaw", lambda: datetime.now(WARSAW).replace(hour=10))
     assert run_agent.main(["--if-needed", "--db", str(db_path)]) == 0
     db = Database(db_path)
     assert len(db.list_runs()) == 1
@@ -117,11 +135,31 @@ def test_new_client_from_settings_is_scanned(db_path):
     db.close()
     assert run_agent.main(["--dry-run", "--db", str(db_path), "--company", "pydata warsaw"]) == 0
     db = Database(db_path)
-    statuses = db.source_statuses(db.latest_run()["id"])
-    assert [s["zrodlo"] for s in statuses] == ["PyData Warsaw"]
+    run = db.latest_run()
+    statuses = db.source_statuses(run["id"])
+    assert run["zakres"] == config.SCOPE_COMPANY
+    assert [s["zrodlo"] for s in statuses] == ["PyData Warsaw", "Eventbrite (firma: PyData Warsaw)",
+                                               "Meetup (firma: PyData Warsaw)"]
     ev = db.list_events()[0]
     assert ev["trafne"] == 1 and "PyData Warsaw" in ev["klient_nazwa"]
     db.close()
+
+
+def test_niche_run_only_queries_that_niche(db_path):
+    db = Database(db_path)
+    db.add_niche("Fintech", "płatności")
+    db.close()
+    assert run_agent.main(["--dry-run", "--db", str(db_path), "--niche", "Fintech"]) == 0
+    db = Database(db_path)
+    run = db.latest_run()
+    names = [s["zrodlo"] for s in db.source_statuses(run["id"])]
+    assert run["zakres"] == config.SCOPE_NICHE and names == ["Eventbrite (nisza: Fintech)", "Meetup (nisza: Fintech)"]
+    db.close()
+
+
+def test_company_and_niche_are_exclusive(db_path):
+    with pytest.raises(SystemExit):
+        run_agent.parse_args(["--company", "A", "--niche", "B"])
 
 
 def test_unknown_company_is_error(db_path):

@@ -146,12 +146,12 @@ def dry_run_test() -> None:
 
 
 def register_scheduler(assume_yes: bool) -> None:
-    step("Harmonogram systemowy (codziennie o 9:00 + nadrabianie po zalogowaniu/wybudzeniu)")
+    step("Harmonogram systemowy (domyślnie co tydzień w poniedziałek o 9:00 + nadrabianie po zalogowaniu/wybudzeniu)")
     if not ask("   Zarejestrować harmonogram?", True, assume_yes):
         print("   Pominięto. Możesz to zrobić później — patrz README.")
         return
     if IS_WIN:
-        wake = ask("   Wybudzać komputer z uśpienia o 9:00?", False, assume_yes)
+        wake = ask("   Wybudzać komputer z uśpienia o 9:00 w dniu szukania?", False, assume_yes)
         cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                ROOT / "scheduler" / "install_windows.ps1"] + (["-WakeToRun"] if wake else [])
     elif sys.platform == "darwin":

@@ -30,16 +30,6 @@ KIND_AGGREGATOR = "agregator"
 
 BLOCKED_DOMAINS = ("linkedin.com",)
 
-# Słowa kluczowe do przypisania tematyki wydarzeniom z JSON-LD (bez wywołania modelu).
-TOPIC_KEYWORDS: dict[str, list[str]] = {
-    "AI": ["ai", "sztuczn", "machine learning", "uczenie maszyn", "llm", "genai", "generatywn", "copilot", "chatgpt"],
-    "Cloud": ["cloud", "chmur", "azure", "aws", "gcp", "google cloud", "kubernetes", "saas"],
-    "Cybersecurity": ["cyber", "bezpieczeństw", "bezpieczenstw", "security", "ransomware", "nis2", "dora", "soc "],
-    "Data": ["data", "dane", "danych", "analityk", "analytics", "power bi", "big data", "bi "],
-    "HR": [" hr", "hr ", "rekrutac", "kadr", "employer branding", "talent", "people"],
-    "IT": [" it ", "it ", "software", "oprogramow", "devops", "programow", "cyfryzac", "transformacj", "erp", "tech"],
-}
-
 _DROP_XPATH = (
     "//script|//style|//noscript|//template|//svg|//iframe|//form|//nav|//aside|//dialog"
     "|//*[@role='navigation']|//*[@aria-hidden='true']|//*[@hidden]"
@@ -113,44 +103,59 @@ def _norm_name(name: str) -> str:
     return re.sub(r"\s+", " ", name).strip().lower()
 
 
-def build_sources(clients: list[dict[str, Any]], settings: dict[str, Any], company: str | None = None) -> list[Source]:
-    """Źródła tylko dla aktywnych klientów docelowych i (dla agregatorów) wybranych branż.
+def build_sources(clients: list[dict[str, Any]], niches: list[dict[str, Any]], settings: dict[str, Any],
+                  company: str | None = None, niche: str | None = None) -> list[Source]:
+    """Źródła dla aktywnych firm i nisz.
 
-    `company` ogranicza przebieg do jednego klienta (agregatory są wtedy pomijane).
+    - strony WWW aktywnych firm,
+    - agregatory z `{query}`: zapytanie na każdą aktywną niszę (nazwa niszy) oraz — jeśli włączone
+      „szukaj firm w agregatorach” — na każdą aktywną firmę (nazwa firmy),
+    - agregatory bez `{query}` (ogólna lista wydarzeń) tylko w pełnym przebiegu.
+    `company` / `niche` zawężają przebieg do jednej firmy (jej strony + zapytania z jej nazwą) albo jednej niszy.
     """
     sources: list[Source] = []
-    for client in clients:
-        if not client.get("aktywny", True):
-            continue
-        if company and _norm_name(client["nazwa"]) != _norm_name(company):
-            continue
-        for url in client.get("strony_www") or []:
-            if any(d in urlparse(url).netloc for d in BLOCKED_DOMAINS):
-                continue  # LinkedIn tylko jako link do ręcznego sprawdzenia
-            path = urlparse(url).path
-            sources.append(Source(
-                key=f"{KIND_CLIENT}:{client['nazwa']}:{url}", nazwa=client["nazwa"], url=url, kind=KIND_CLIENT,
-                firma=client["nazwa"], discover=path in ("", "/"),
-            ))
+    firms = [c for c in clients if c.get("aktywny", True)]
     if company:
-        return sources
-    active = set(settings.get(config.SETTING_AGGREGATORS) or [])
-    topics = settings.get(config.SETTING_TOPICS) or []
+        firms = [c for c in firms if _norm_name(c["nazwa"]) == _norm_name(company)]
+    if not niche:
+        for client in firms:
+            for url in client.get("strony_www") or []:
+                if any(d in urlparse(url).netloc for d in BLOCKED_DOMAINS):
+                    continue  # LinkedIn tylko jako link do ręcznego sprawdzenia
+                path = urlparse(url).path
+                sources.append(Source(
+                    key=f"{KIND_CLIENT}:{client['nazwa']}:{url}", nazwa=client["nazwa"], url=url, kind=KIND_CLIENT,
+                    firma=client["nazwa"], discover=path in ("", "/"),
+                ))
+
+    queries: list[tuple[str, str]] = []  # (etykieta, zapytanie)
+    if not company:
+        for n in niches:
+            if niche and _norm_name(n["nazwa"]) != _norm_name(niche):
+                continue
+            if not niche and not n.get("aktywna", True):
+                continue
+            queries.append((f"nisza: {n['nazwa']}", n["nazwa"]))
+    if not niche and settings.get(config.SETTING_SEARCH_COMPANIES, True):
+        queries.extend((f"firma: {c['nazwa']}", c["nazwa"]) for c in firms)
+
+    active_aggs = set(settings.get(config.SETTING_AGGREGATORS) or [])
     for agg in config.AGGREGATORS:
-        if agg["nazwa"] not in active:
+        if agg["nazwa"] not in active_aggs:
             continue
         common = dict(kind=KIND_AGGREGATOR, content_selector=agg.get("content_selector") or None,
                       link_selector=agg.get("link_selector") or None)
         template = agg["search_url"]
         if "{query}" not in template:
-            sources.append(Source(key=f"{KIND_AGGREGATOR}:{agg['nazwa']}", nazwa=agg["nazwa"], url=template, **common))
+            if not company and not niche:
+                sources.append(Source(key=f"{KIND_AGGREGATOR}:{agg['nazwa']}", nazwa=agg["nazwa"], url=template, **common))
             continue
         in_query_string = "?" in template and template.index("{query}") > template.index("?")
-        for topic in topics:
-            q = config.TOPIC_QUERIES.get(topic, topic).lower()
-            encoded = quote_plus(q) if in_query_string else quote(q.replace(" ", "-"))
+        for label, query in queries:
+            q = query.strip().lower()
+            encoded = quote_plus(q) if in_query_string else quote(re.sub(r"\s+", "-", q))
             sources.append(Source(
-                key=f"{KIND_AGGREGATOR}:{agg['nazwa']}:{topic}", nazwa=f"{agg['nazwa']} ({topic})",
+                key=f"{KIND_AGGREGATOR}:{agg['nazwa']}:{label.replace(': ', ':')}", nazwa=f"{agg['nazwa']} ({label})",
                 url=template.format(query=encoded), **common,
             ))
     return sources
@@ -458,17 +463,6 @@ def _name(value: Any) -> str | None:
     if isinstance(value, list) and value:
         return _name(value[0])
     return value if isinstance(value, str) else None
-
-
-def topics_from_text(text: str, topics: Iterable[str]) -> list[str]:
-    """Tematyka po słowach kluczowych (dla wydarzeń z JSON-LD, bez modelu)."""
-    hay = f" {text.lower()} "
-    out = []
-    for topic in topics:
-        keys = TOPIC_KEYWORDS.get(topic, [topic.lower()])
-        if any(k in hay for k in keys):
-            out.append(topic)
-    return out
 
 
 def extract_jsonld_events(html: str, page_url: str) -> list[dict[str, Any]]:

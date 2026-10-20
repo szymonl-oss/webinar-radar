@@ -15,7 +15,6 @@ from scraper import (
     discover_event_links,
     extract_jsonld_events,
     html_to_text,
-    topics_from_text,
 )
 
 PAGE = """<html><head><title>T</title><script>var x=1;</script><style>.a{}</style></head><body>
@@ -62,12 +61,6 @@ def test_jsonld_events():
     assert e["tytul"] == "Cloud FinOps w praktyce" and e["prowadzacy"] == ["Anna Nowak"]
     assert e["link_zapisy"] == "https://bilety.pl/finops" and e["link_zrodlo"] == "https://agg.pl/e/finops"
     assert e["organizator"] == "Chmura Sp. z o.o."
-
-
-def test_topics_from_text():
-    assert topics_from_text("Cloud FinOps i sztuczna inteligencja", ["AI", "Cloud", "HR"]) == ["AI", "Cloud"]
-    assert topics_from_text("Kurs gotowania", config.TOPICS) == []
-    assert topics_from_text("Fintech Summit", ["Fintech"]) == ["Fintech"]  # własna branża
 
 
 def test_discover_event_links():
@@ -154,23 +147,49 @@ def test_linkedin_never_fetched():
     assert not r.ok and fetch.calls == []
 
 
-def test_build_sources_filters_clients_and_topics():
-    clients = [
-        {"nazwa": "ACME", "aktywny": True, "strony_www": ["https://acme.pl/", "https://linkedin.com/company/acme"]},
-        {"nazwa": "Uśpiony", "aktywny": False, "strony_www": ["https://off.pl/"]},
-    ]
-    settings = {config.SETTING_AGGREGATORS: ["Crossweb", "Eventbrite", "Meetup"], config.SETTING_TOPICS: ["AI", "Fintech"]}
-    srcs = build_sources(clients, settings)
+CLIENTS = [
+    {"nazwa": "ACME", "aktywny": True, "strony_www": ["https://acme.pl/", "https://linkedin.com/company/acme"]},
+    {"nazwa": "Bank Nowy", "aktywny": True, "strony_www": []},  # sama nazwa — tylko agregatory
+    {"nazwa": "Uśpiony", "aktywny": False, "strony_www": ["https://off.pl/"]},
+]
+NICHES = [
+    {"nazwa": "AI", "slowa_kluczowe": ["ai"], "aktywna": True},
+    {"nazwa": "Fintech", "slowa_kluczowe": ["płatności"], "aktywna": True},
+    {"nazwa": "HR", "slowa_kluczowe": [], "aktywna": False},
+]
+SETTINGS = {config.SETTING_AGGREGATORS: ["Crossweb", "Eventbrite", "Meetup"], config.SETTING_SEARCH_COMPANIES: True}
+
+
+def test_build_sources_full_run():
+    srcs = build_sources(CLIENTS, NICHES, SETTINGS)
     names = [s.nazwa for s in srcs]
     assert "ACME" in names and "Uśpiony" not in names and "Konferencje Bankowe" not in names
-    assert not any("linkedin" in s.url for s in srcs)
+    assert not any("linkedin" in s.url for s in srcs) and not any("off.pl" in s.url for s in srcs)
+    assert "Crossweb" in names  # ogólna lista bez {query}
     eb = [s for s in srcs if s.nazwa.startswith("Eventbrite")]
-    assert [s.url for s in eb] == ["https://www.eventbrite.pl/d/poland/sztuczna-inteligencja--events/",
-                                   "https://www.eventbrite.pl/d/poland/fintech--events/"]
-    meetup = next(s for s in srcs if s.nazwa == "Meetup (AI)")
-    assert "keywords=sztuczna+inteligencja" in meetup.url and meetup.kind == KIND_AGGREGATOR
-    only = build_sources(clients, settings, company="acme")
-    assert [s.nazwa for s in only] == ["ACME"]
+    assert [s.nazwa for s in eb] == ["Eventbrite (nisza: AI)", "Eventbrite (nisza: Fintech)",
+                                     "Eventbrite (firma: ACME)", "Eventbrite (firma: Bank Nowy)"]
+    assert eb[3].url == "https://www.eventbrite.pl/d/poland/bank-nowy--events/"
+    assert eb[3].key == "agregator:Eventbrite:firma:Bank Nowy" and eb[3].kind == KIND_AGGREGATOR
+    meetup = next(s for s in srcs if s.nazwa == "Meetup (nisza: Fintech)")
+    assert "keywords=fintech" in meetup.url
+
+
+def test_build_sources_company_search_toggle():
+    srcs = build_sources(CLIENTS, NICHES, {**SETTINGS, config.SETTING_SEARCH_COMPANIES: False})
+    assert not any("firma:" in s.nazwa for s in srcs)
+
+
+def test_build_sources_single_company():
+    srcs = build_sources(CLIENTS, NICHES, SETTINGS, company="bank nowy")
+    assert [s.nazwa for s in srcs] == ["Eventbrite (firma: Bank Nowy)", "Meetup (firma: Bank Nowy)"]
+    acme = build_sources(CLIENTS, NICHES, SETTINGS, company="ACME")
+    assert [s.nazwa for s in acme] == ["ACME", "Eventbrite (firma: ACME)", "Meetup (firma: ACME)"]
+
+
+def test_build_sources_single_niche_even_if_inactive():
+    srcs = build_sources(CLIENTS, NICHES, SETTINGS, niche="hr")
+    assert [s.nazwa for s in srcs] == ["Eventbrite (nisza: HR)", "Meetup (nisza: HR)"]
 
 
 def test_fixture_fetcher(tmp_path):

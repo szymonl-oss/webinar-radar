@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Rejestruje systemd user timer: codziennie 9:00 (Europe/Warsaw), Persistent=true (nadrabia pominięte
-# uruchomienia), ponowienia co godzinę do 21:00 i 2 min po zalogowaniu. --if-needed pilnuje 1 przebiegu dziennie.
+# Rejestruje systemd user timer, który sprawdza codziennie 9:00 (Europe/Warsaw), co godzinę do 21:00 i 2 min po
+# zalogowaniu, czy szukanie jest należne (Persistent=true nadrabia pominięte uruchomienia). O tym, czy szukać,
+# decyduje --if-needed: domyślnie co tydzień w poniedziałek 9:00 (zmienisz w dashboardzie), raz na cykl.
 # Alternatywa bez systemd (cron):  0 9-21 * * * cd "<katalog>" && .venv/bin/python run_agent.py --if-needed
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -23,7 +24,7 @@ UNIT
 
 cat > "$UNIT_DIR/webinar-radar.timer" <<UNIT
 [Unit]
-Description=Webinar Radar — codziennie o 9:00
+Description=Webinar Radar — sprawdzanie terminu szukania
 
 [Timer]
 OnCalendar=*-*-* 09:00:00 Europe/Warsaw

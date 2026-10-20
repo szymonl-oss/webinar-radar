@@ -22,6 +22,7 @@ PRICES: dict[str, dict[str, float]] = {
     "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_read": 0.20},
 }
 CACHE_WRITE_MULTIPLIER = 1.25
+WEB_SEARCH_COST_USD = 0.01  # wyszukiwarka Claude: $10 za 1000 wyszukiwań
 
 
 def cost_usd(

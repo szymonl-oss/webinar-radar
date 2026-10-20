@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Rejestruje agenta launchd: codziennie o 9:00, przy zalogowaniu (RunAtLoad) i co godzinę jako
-# zabezpieczenie. run_agent.py --if-needed wykona przebieg najwyżej raz dziennie, po 9:00.
+# Rejestruje agenta launchd, który codziennie o 9:00, przy zalogowaniu (RunAtLoad) i co godzinę sprawdza,
+# czy szukanie jest należne. run_agent.py --if-needed szuka domyślnie co tydzień (poniedziałek 9:00;
+# zmienisz w dashboardzie) i nadrabia pominięty termin, najwyżej raz na cykl.
 set -euo pipefail
 LABEL="pl.webinarradar.agent"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

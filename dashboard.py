@@ -1,4 +1,4 @@
-"""Dashboard Streamlit — zastępuje codzienne e-maile.
+"""Dashboard Streamlit — zastępuje e-maile z wynikami.
 
 Uruchomienie:  streamlit run dashboard.py            (baza webinars.db)
                streamlit run dashboard.py -- --demo  (baza demo z `run_agent.py --dry-run`)
@@ -17,9 +17,17 @@ import pandas as pd
 import streamlit as st
 
 import config
-from database import Database
-from dates import now_warsaw, parse_iso, time_status
+from company_finder import CompanyPages, FinderError, demo_company_pages, find_company_pages
+from database import Database, clean_keywords
+from dates import last_due_time, next_run_time, now_warsaw, parse_iso, time_status
 from scheduler.status import scheduler_status
+
+try:  # klucz API z .env (potrzebny do szukania stron firm z poziomu dashboardu)
+    from dotenv import load_dotenv
+
+    load_dotenv(config.BASE_DIR / ".env", override=False)
+except ImportError:  # pragma: no cover
+    pass
 
 DEMO = "--demo" in sys.argv
 DB_PATH = str(config.DEMO_DB_PATH if DEMO else config.DB_PATH)
@@ -61,7 +69,9 @@ def load_data(db_path: str) -> dict[str, Any]:
             "monthly_cost": db.monthly_cost(now),
             "settings": db.get_settings(),
             "clients": db.list_clients(),
+            "niches": db.list_niches(),
             "runs": db.list_runs(15),
+            "api_usage": db.list_api_usage(10),
         }
     finally:
         db.close()
@@ -150,7 +160,8 @@ def sidebar_filters(data: dict[str, Any]) -> dict[str, Any]:
     events = data["events"]
     st.sidebar.header("Filtry")
     firms = sorted({e["firma"] for e in events if e.get("firma")}, key=str.lower)
-    topics = sorted({t for e in events for t in (e.get("tematyka") or [])} | set(data["settings"][config.SETTING_TOPICS]))
+    topics = sorted({t for e in events for t in (e.get("tematyka") or [])} | {n["nazwa"] for n in data["niches"]},
+                    key=str.lower)
     f = {
         "firmy": st.sidebar.multiselect("Firma", firms, key="f_firmy", placeholder="Wszystkie"),
         "tematyka": st.sidebar.multiselect("Tematyka", topics, key="f_tematyka", placeholder="Wszystkie"),
@@ -214,6 +225,8 @@ def render_header(data: dict[str, Any]) -> None:
         count = data["monthly_count"]
         st.markdown(f"**Trafne webinary w tym miesiącu: {count} / {target}**")
         st.progress(min(1.0, count / target), text=f"{min(100, round(100 * count / target))}% celu miesięcznego")
+    with st.container(border=True):
+        search_panel(data)
     if data["failed_sources"]:
         lines = "\n".join(f"- **{s['zrodlo']}** — {s['komunikat'] or 'błąd'} ({s['url']})" for s in data["failed_sources"])
         st.warning(f"Niedostępne źródła w ostatnim przebiegu ({len(data['failed_sources'])}):\n\n{lines}")
@@ -272,13 +285,220 @@ def tab_history(data: dict[str, Any], filtered: list[dict[str, Any]]) -> None:
     render_events(hist, f"Brak wydarzeń firmy {firm} z ostatnich {config.HISTORY_DAYS} dni (przy obecnych filtrach).")
 
 
-# --- Ustawienia --------------------------------------------------------------------------------
+# --- Szukanie na żądanie -----------------------------------------------------------------------
+
+SCOPE_ALL = "Wszystko (pełny przebieg)"
+LAUNCH_TIMEOUT = timedelta(seconds=90)
+
+
+def start_run_process(extra_args: list[str] | None = None) -> None:
+    """Uruchamia `run_agent.py --force` w tle (niezależnie od dashboardu)."""
+    cmd = [sys.executable, str(config.BASE_DIR / "run_agent.py"), "--force", *(extra_args or [])]
+    if DEMO:
+        cmd.append("--dry-run")
+    kwargs: dict[str, Any] = {"cwd": str(config.BASE_DIR), "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+                              "stdin": subprocess.DEVNULL}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(cmd, **kwargs)
+
+
+def launch_search(extra_args: list[str] | None = None) -> None:
+    """Startuje przebieg na żądanie i włącza odpytywanie postępu w nagłówku."""
+    run = _latest_run_fresh()
+    st.session_state["pending_after_id"] = run["id"] if run else 0
+    st.session_state["launched_at"] = now_warsaw()
+    start_run_process(extra_args)
+    st.rerun()
+
+
+def _latest_run_fresh() -> dict[str, Any] | None:
+    db = open_db()
+    try:
+        return db.latest_run()
+    finally:
+        db.close()
+
+
+def _is_running(run: dict[str, Any] | None) -> bool:
+    if not run or run["status"] != config.RUN_RUNNING:
+        return False
+    started = parse_iso(run["started_at"])
+    return started is not None and now_warsaw() - started < STALE_RUN_AFTER
+
+
+def scope_options(data: dict[str, Any]) -> dict[str, list[str]]:
+    """Etykieta zakresu → argumenty run_agent.py."""
+    opts: dict[str, list[str]] = {SCOPE_ALL: []}
+    for c in data["clients"]:
+        if c["aktywny"]:
+            opts[f"Firma: {c['nazwa']}"] = ["--company", c["nazwa"]]
+    for n in data["niches"]:
+        opts[f"Nisza: {n['nazwa']}"] = ["--niche", n["nazwa"]]
+    return opts
+
+
+def search_panel(data: dict[str, Any]) -> None:
+    """„🔍 Szukaj teraz” — przebieg na żądanie poza harmonogramem, z postępem odświeżanym co 2 s."""
+    latest = _latest_run_fresh()
+    polling = _is_running(latest) or st.session_state.get("pending_after_id") is not None
+
+    @st.fragment(run_every=2 if polling else None)
+    def panel() -> None:
+        run = _latest_run_fresh()
+        pending = st.session_state.get("pending_after_id")
+        if pending is not None:
+            started_new = run is not None and run["id"] > pending
+            if started_new and not _is_running(run):  # nowy przebieg zakończony → pełne odświeżenie danych
+                del st.session_state["pending_after_id"]
+                refresh(f"Przebieg #{run['id']} zakończony: {run['status']} · nowe {run['nowe']}, zmienione {run['zmienione']}")
+            if not started_new and now_warsaw() - st.session_state["launched_at"] > LAUNCH_TIMEOUT:
+                del st.session_state["pending_after_id"]
+                st.error("Przebieg nie wystartował — sprawdź logs/agent.log (może trwa inny przebieg).")
+            elif started_new:
+                st.progress(float(run["postep"] or 0), text=f"🔍 Szukam… #{run['id']} ({run['zakres']}): {run['etap']}")
+                st.caption("Możesz zamknąć dashboard — szukanie działa w tle.")
+                return
+            else:
+                st.progress(0.0, text="🔍 Uruchamianie szukania…")
+                return
+        elif _is_running(run):  # przebieg z harmonogramu
+            st.progress(float(run["postep"] or 0), text=f"🔍 Przebieg #{run['id']} w toku: {run['etap']}")
+            st.session_state["pending_after_id"] = run["id"] - 1
+            st.session_state["launched_at"] = now_warsaw()
+            return
+
+        opts = scope_options(data)
+        c1, c2, c3 = st.columns([3, 1.2, 4], vertical_alignment="bottom")
+        scope = c1.selectbox("Zakres szukania", list(opts), key="search_scope",
+                             help="Wszystko = strony firm + agregatory dla wszystkich aktywnych firm i nisz.")
+        if c2.button("🔍 Szukaj teraz", type="primary", key="search_now", width="stretch"):
+            launch_search(opts[scope])
+        if run:
+            icon = {config.RUN_OK: "✅", config.RUN_PARTIAL: "⚠️", config.RUN_ERROR: "❌"}.get(run["status"], "⏸️")
+            c3.caption(f"{icon} Ostatnio: #{run['id']} {fmt_dt(run['started_at'])} ({run['trigger']}, {run['zakres']}) — "
+                       f"**{run['status']}**, nowe {run['nowe']}, koszt ≈ ${run['koszt_usd']:.4f}")
+            if run["status"] == config.RUN_RUNNING:
+                c3.caption("Przebieg bez postępu od ponad 2 godzin — prawdopodobnie został przerwany.")
+            if run.get("komunikat"):
+                with st.expander("Szczegóły ostatniego przebiegu / błędy"):
+                    st.text(run["komunikat"])
+
+    panel()
+
+
+# --- Ustawienia: firmy ---------------------------------------------------------------------------
+
+
+def run_finder(client_id: int, nazwa: str, branza: str) -> None:
+    """Szuka strony wydarzeń firmy i zapamiętuje podpowiedź do zatwierdzenia."""
+    try:
+        if DEMO:
+            pages = demo_company_pages(nazwa)
+        else:
+            db = open_db()
+            try:
+                with st.spinner(f"Szukam strony wydarzeń firmy {nazwa} (Claude + wyszukiwarka, ok. 20–60 s)…"):
+                    pages = find_company_pages(nazwa, branza, db=db)
+            finally:
+                db.close()
+        st.session_state["finder"] = {"id": client_id, "nazwa": nazwa, "pages": pages.model_dump()}
+    except FinderError as exc:
+        st.session_state["finder"] = {"id": client_id, "nazwa": nazwa, "error": str(exc)}
+
+
+def finder_suggestion() -> None:
+    """Podpowiedź adresów z wyszukiwarki: ✅ użyj / ✖ pomiń."""
+    res = st.session_state.get("finder")
+    if not res:
+        return
+    if res.get("error"):
+        st.warning(f"Nie znaleziono strony firmy **{res['nazwa']}**: {res['error']}. "
+                   "Firma i tak będzie szukana w agregatorach po nazwie; adres możesz wpisać w tabeli poniżej.")
+        if st.button("OK", key="finder_dismiss_err"):
+            del st.session_state["finder"]
+            st.rerun()
+        return
+    pages = CompanyPages(**res["pages"])
+    url = pages.strona_wydarzen or pages.strona_glowna
+    with st.container(border=True):
+        st.markdown(f"🔎 **Podpowiedź dla {res['nazwa']}**")
+        if pages.strona_wydarzen:
+            st.markdown(f"Strona wydarzeń: [{pages.strona_wydarzen}]({pages.strona_wydarzen})")
+        if pages.strona_glowna:
+            st.markdown(f"Strona główna: [{pages.strona_glowna}]({pages.strona_glowna})")
+        if pages.linkedin:
+            st.markdown(f"LinkedIn (do ręcznego sprawdzenia): [{pages.linkedin}]({pages.linkedin})")
+        if pages.uwagi:
+            st.caption(pages.uwagi)
+        if not url:
+            st.info("Nie znaleziono strony — firma będzie szukana tylko w agregatorach po nazwie.")
+        c1, c2 = st.columns(2)
+        if url and c1.button(f"✅ Użyj {url}", key="finder_accept", type="primary"):
+            db = open_db()
+            try:
+                client = next((c for c in db.list_clients() if c["id"] == res["id"]), None)
+                if client:
+                    fields: dict[str, Any] = {"strony_www": list(dict.fromkeys(client["strony_www"] + [url]))}
+                    if pages.linkedin and not client["linkedin_url"]:
+                        fields["linkedin_url"] = pages.linkedin
+                    db.update_client(res["id"], **fields)
+            finally:
+                db.close()
+            del st.session_state["finder"]
+            refresh(f"Zapisano stronę {url} dla {res['nazwa']}.")
+        if c2.button("✖ Pomiń", key="finder_skip"):
+            del st.session_state["finder"]
+            st.rerun()
+
+
+def add_company_form() -> None:
+    with st.form("add_company", clear_on_submit=True):
+        st.markdown("**➕ Dodaj firmę**")
+        c1, c2 = st.columns(2)
+        nazwa = c1.text_input("Nazwa firmy *", placeholder="np. PKO Bank Polski", key="ac_nazwa")
+        branza = c2.text_input("Branża", placeholder="np. bankowość", key="ac_branza")
+        www = c1.text_input("Strona z wydarzeniami (opcjonalnie)", placeholder="https://firma.pl/wydarzenia/", key="ac_www")
+        linkedin = c2.text_input("LinkedIn (opcjonalnie)", placeholder="https://www.linkedin.com/company/…",
+                                 key="ac_linkedin")
+        find = st.checkbox("Brak strony? Znajdź ją automatycznie (Claude + wyszukiwarka, kilka centów)", value=True,
+                           key="ac_find")
+        submitted = st.form_submit_button("Dodaj firmę", type="primary")
+    if not submitted:
+        return
+    if not nazwa.strip():
+        st.error("Podaj nazwę firmy.")
+        return
+    db = open_db()
+    try:
+        client_id = db.add_client(nazwa, branza, www, linkedin)
+    except (ValueError, sqlite3.IntegrityError):
+        st.error(f"Firma „{nazwa.strip()}” już jest na liście.")
+        return
+    finally:
+        db.close()
+    st.session_state["just_added"] = ["--company", nazwa.strip()]
+    if find and not www.strip():
+        run_finder(client_id, nazwa.strip(), branza.strip())
+    refresh(f"Dodano firmę {nazwa.strip()}. Będzie szukana w agregatorach po nazwie"
+            + (" i na swojej stronie." if www.strip() else "."))
 
 
 def settings_clients(data: dict[str, Any]) -> None:
-    st.subheader("🎯 Klienci docelowi")
-    st.caption("Dodawaj wiersze na dole tabeli, usuwaj zaznaczając wiersz i ikoną kosza. "
-               "Strony WWW: najlepiej podstrona z wydarzeniami; kilka adresów oddziel przecinkiem. "
+    st.subheader("🎯 Firmy (klienci docelowi)")
+    finder_suggestion()
+    add_company_form()
+    without_www = [c for c in data["clients"] if not c["strony_www"]]
+    if without_www:
+        c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+        pick = c1.selectbox("Firmy bez strony WWW", [c["nazwa"] for c in without_www], key="finder_pick")
+        if c2.button("🔎 Znajdź stronę", key="finder_run"):
+            client = next(c for c in without_www if c["nazwa"] == pick)
+            run_finder(client["id"], client["nazwa"], client["branza"] or "")
+            st.rerun()
+    st.caption("Edycja: kliknij komórkę. Usuwanie: zaznacz wiersz i ikonę kosza. Kilka adresów WWW oddziel przecinkiem. "
                "LinkedIn nie jest skanowany — to link do ręcznego sprawdzenia.")
     df = pd.DataFrame([{
         "id": c["id"], "nazwa": c["nazwa"], "branza": c["branza"] or "", "strony_www": ", ".join(c["strony_www"]),
@@ -288,14 +508,14 @@ def settings_clients(data: dict[str, Any]) -> None:
         df, key="clients_editor", num_rows="dynamic", hide_index=True, width="stretch",
         column_order=["aktywny", "nazwa", "branza", "strony_www", "linkedin_url"],
         column_config={
-            "aktywny": st.column_config.CheckboxColumn("Aktywny", default=True),
+            "aktywny": st.column_config.CheckboxColumn("Aktywna", default=True),
             "nazwa": st.column_config.TextColumn("Nazwa", required=True),
             "branza": st.column_config.TextColumn("Branża"),
             "strony_www": st.column_config.TextColumn("Strony WWW", width="large"),
             "linkedin_url": st.column_config.LinkColumn("LinkedIn (ręcznie)"),
         },
     )
-    if st.button("💾 Zapisz klientów", key="save_clients"):
+    if st.button("💾 Zapisz zmiany w firmach", key="save_clients"):
         try:
             refresh(save_clients(df, edited))
         except (ValueError, sqlite3.Error) as exc:
@@ -326,7 +546,7 @@ def save_clients(before: pd.DataFrame, after: pd.DataFrame) -> str:
             rid = int(rid)
             kept.add(rid)
             if not nazwa:
-                raise ValueError("Nazwa klienta nie może być pusta")
+                raise ValueError("Nazwa firmy nie może być pusta")
             db.update_client(rid, **fields)
             updated += 1
         removed = old_ids - kept
@@ -334,136 +554,170 @@ def save_clients(before: pd.DataFrame, after: pd.DataFrame) -> str:
             db.delete_client(rid)
         return f"Zapisano: dodano {added}, zaktualizowano {updated}, usunięto {len(removed)}. Obowiązuje od następnego przebiegu."
     except sqlite3.IntegrityError as exc:
-        raise ValueError("Klient o tej nazwie już istnieje") from exc
+        raise ValueError("Firma o tej nazwie już istnieje") from exc
     finally:
         db.close()
 
 
+# --- Ustawienia: nisze ---------------------------------------------------------------------------
+
+
+def add_niche_form() -> None:
+    with st.form("add_niche", clear_on_submit=True):
+        st.markdown("**➕ Dodaj niszę**")
+        c1, c2 = st.columns([1, 2])
+        nazwa = c1.text_input("Nazwa niszy *", placeholder="np. Fintech", key="an_nazwa")
+        slowa = c2.text_input("Słowa kluczowe (po przecinku, opcjonalnie)",
+                              placeholder="np. płatności, BLIK, bankowość cyfrowa", key="an_slowa")
+        submitted = st.form_submit_button("Dodaj niszę", type="primary")
+    if not submitted:
+        return
+    if not nazwa.strip():
+        st.error("Podaj nazwę niszy.")
+        return
+    keywords = clean_keywords([nazwa.strip()] + clean_keywords(slowa)) if slowa.strip() else []
+    db = open_db()
+    try:
+        db.add_niche(nazwa, keywords)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    finally:
+        db.close()
+    st.session_state["just_added"] = ["--niche", nazwa.strip()]
+    refresh(f"Dodano niszę {nazwa.strip()}. Radar będzie jej szukał w agregatorach i rozpoznawał w opisach wydarzeń.")
+
+
+def settings_niches(data: dict[str, Any]) -> None:
+    st.subheader("🏷️ Nisze (tematyka)")
+    st.caption("Nazwa niszy jest zapytaniem w agregatorach. Słowa kluczowe pomagają rozpoznać temat wydarzenia "
+               "(odmiana się liczy: „płatności” znajdzie też „płatnościach”). Puste słowa = szukaj po samej nazwie. "
+               "Wydarzenie jest trafne, gdy dotyczy aktywnej niszy albo występuje w nim jedna z Twoich firm.")
+    add_niche_form()
+    df = pd.DataFrame([{
+        "id": n["id"], "aktywna": n["aktywna"], "nazwa": n["nazwa"], "slowa_kluczowe": ", ".join(n["slowa_kluczowe"]),
+    } for n in data["niches"]], columns=["id", "aktywna", "nazwa", "slowa_kluczowe"])
+    edited = st.data_editor(
+        df, key="niches_editor", num_rows="dynamic", hide_index=True, width="stretch",
+        column_order=["aktywna", "nazwa", "slowa_kluczowe"],
+        column_config={
+            "aktywna": st.column_config.CheckboxColumn("Aktywna", default=True),
+            "nazwa": st.column_config.TextColumn("Nazwa", required=True),
+            "slowa_kluczowe": st.column_config.TextColumn("Słowa kluczowe (po przecinku)", width="large"),
+        },
+    )
+    if st.button("💾 Zapisz zmiany w niszach", key="save_niches"):
+        try:
+            refresh(save_niches(df, edited))
+        except (ValueError, sqlite3.Error) as exc:
+            st.error(f"Nie zapisano: {exc}")
+
+
+def save_niches(before: pd.DataFrame, after: pd.DataFrame) -> str:
+    """Porównuje tabelę nisz przed/po edycji i zapisuje różnice w `niches`."""
+    db = open_db()
+    try:
+        old_ids = {int(i) for i in before["id"].dropna()}
+        kept: set[int] = set()
+        added = updated = 0
+        for row in after.to_dict("records"):
+            nazwa = str(row.get("nazwa") or "").strip()
+            slowa = str(row.get("slowa_kluczowe") or "")
+            aktywna = bool(row.get("aktywna")) if row.get("aktywna") is not None else True
+            rid = row.get("id")
+            if rid is None or pd.isna(rid):
+                if nazwa:
+                    db.add_niche(nazwa, slowa, aktywna)
+                    added += 1
+                continue
+            rid = int(rid)
+            kept.add(rid)
+            db.update_niche(rid, nazwa=nazwa, slowa_kluczowe=slowa, aktywna=aktywna)
+            updated += 1
+        removed = old_ids - kept
+        for rid in removed:
+            db.delete_niche(rid)
+        return f"Zapisano nisze: dodano {added}, zaktualizowano {updated}, usunięto {len(removed)}."
+    finally:
+        db.close()
+
+
+def just_added_search() -> None:
+    """Po dodaniu firmy/niszy: przycisk „Szukaj teraz dla …”."""
+    args = st.session_state.get("just_added")
+    if not args:
+        return
+    kind = "firmy" if args[0] == "--company" else "niszy"
+    c1, c2 = st.columns([3, 1], vertical_alignment="center")
+    c1.info(f"Chcesz od razu poszukać wydarzeń dla {kind} **{args[1]}**?")
+    if c2.button(f"🔍 Szukaj teraz: {args[1]}", key="search_just_added", type="primary"):
+        del st.session_state["just_added"]
+        launch_search(list(args))
+
+
+# --- Ustawienia: ogólne, harmonogram, koszty -------------------------------------------------------
+
+
 def settings_general(data: dict[str, Any]) -> None:
     s = data["settings"]
-    st.subheader("🏷️ Branże i cele")
-    current_topics = list(s[config.SETTING_TOPICS])
-    options = list(dict.fromkeys(config.TOPICS + current_topics))
+    st.subheader("🎯 Cele i źródła")
     with st.form("settings_form"):
-        topics = st.multiselect("Monitorowane branże / tematyka (możesz wpisać własną)", options,
-                                default=current_topics, accept_new_options=True)
         c1, c2 = st.columns(2)
         target = c1.number_input("Miesięczny cel trafnych webinarów", 1, 500,
                                  int(s.get(config.SETTING_MONTHLY_TARGET) or config.MONTHLY_TARGET))
         min_nb = c2.slider("Minimalna ocena NB (domyślny filtr)", 0, 5, int(s.get(config.SETTING_MIN_NB) or 0))
         aggs = st.multiselect("Aktywne agregatory", [a["nazwa"] for a in config.AGGREGATORS],
                               default=[a for a in s[config.SETTING_AGGREGATORS] if a in {x["nazwa"] for x in config.AGGREGATORS}])
+        search_companies = st.toggle("Szukaj firm w agregatorach po nazwie",
+                                     value=bool(s.get(config.SETTING_SEARCH_COMPANIES, True)),
+                                     help="Każda aktywna firma = dodatkowe zapytanie w Eventbrite/Meetup.")
         notify = st.toggle("Powiadomienie systemowe po przebiegu", value=bool(s.get(config.SETTING_NOTIFICATIONS)))
         if st.form_submit_button("💾 Zapisz ustawienia"):
-            if not topics:
-                st.error("Wybierz co najmniej jedną branżę.")
-            else:
-                db = open_db()
-                try:
-                    db.set_setting(config.SETTING_TOPICS, [t.strip() for t in topics if t.strip()])
-                    db.set_setting(config.SETTING_MONTHLY_TARGET, int(target))
-                    db.set_setting(config.SETTING_MIN_NB, int(min_nb))
-                    db.set_setting(config.SETTING_AGGREGATORS, aggs)
-                    db.set_setting(config.SETTING_NOTIFICATIONS, bool(notify))
-                finally:
-                    db.close()
-                refresh("Zapisano ustawienia. Zmiany obowiązują od następnego przebiegu.")
-
-
-def start_run_process() -> None:
-    """Uruchamia `run_agent.py --force` w tle (niezależnie od dashboardu)."""
-    cmd = [sys.executable, str(config.BASE_DIR / "run_agent.py"), "--force"]
-    if DEMO:
-        cmd.append("--dry-run")
-    kwargs: dict[str, Any] = {"cwd": str(config.BASE_DIR), "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
-                              "stdin": subprocess.DEVNULL}
-    if os.name == "nt":
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        kwargs["start_new_session"] = True
-    subprocess.Popen(cmd, **kwargs)
-
-
-def _latest_run_fresh() -> dict[str, Any] | None:
-    db = open_db()
-    try:
-        return db.latest_run()
-    finally:
-        db.close()
-
-
-def _is_running(run: dict[str, Any] | None) -> bool:
-    if not run or run["status"] != config.RUN_RUNNING:
-        return False
-    started = parse_iso(run["started_at"])
-    return started is not None and now_warsaw() - started < STALE_RUN_AFTER
-
-
-LAUNCH_TIMEOUT = timedelta(seconds=90)
-
-
-def settings_run_panel() -> None:
-    st.subheader("▶️ Przebieg")
-    latest = _latest_run_fresh()
-    pending = st.session_state.get("pending_after_id")
-    polling = _is_running(latest) or pending is not None
-
-    @st.fragment(run_every=2 if polling else None)
-    def panel() -> None:
-        run = _latest_run_fresh()
-        pending = st.session_state.get("pending_after_id")
-        if pending is not None:
-            started_new = run is not None and run["id"] > pending
-            if started_new and not _is_running(run):  # nowy przebieg zakończony → pełne odświeżenie danych
-                del st.session_state["pending_after_id"]
-                refresh(f"Przebieg #{run['id']} zakończony: {run['status']}")
-            if not started_new and now_warsaw() - st.session_state["launched_at"] > LAUNCH_TIMEOUT:
-                del st.session_state["pending_after_id"]
-                st.error("Przebieg nie wystartował — sprawdź logs/agent.log (może trwa inny przebieg).")
-            elif started_new:
-                st.progress(float(run["postep"] or 0), text=f"Przebieg #{run['id']} w toku: {run['etap']}")
-                st.caption("Możesz zamknąć dashboard — przebieg działa w tle.")
-                return
-            else:
-                st.progress(0.0, text="Uruchamianie przebiegu…")
-                return
-        elif _is_running(run):  # przebieg z harmonogramu
-            st.progress(float(run["postep"] or 0), text=f"Przebieg #{run['id']} w toku: {run['etap']}")
-            st.session_state["pending_after_id"] = run["id"] - 1
-            st.session_state["launched_at"] = now_warsaw()
-            return
-        if run:
-            icon = {config.RUN_OK: "✅", config.RUN_PARTIAL: "⚠️", config.RUN_ERROR: "❌"}.get(run["status"], "⏸️")
-            st.markdown(f"{icon} Ostatni przebieg #{run['id']} ({run['trigger']}): **{run['status']}** · "
-                        f"nowe {run['nowe']}, zmienione {run['zmienione']}, wywołania API {run['api_calls']}, "
-                        f"koszt ≈ ${run['koszt_usd']:.4f}")
-            if run["status"] == config.RUN_RUNNING:
-                st.caption("Przebieg oznaczony jako trwający, ale bez postępu od ponad 2 godzin — prawdopodobnie został przerwany.")
-            if run.get("komunikat"):
-                with st.expander("Szczegóły / błędy"):
-                    st.text(run["komunikat"])
-        if st.button("Uruchom przebieg teraz" + (" (dry-run)" if DEMO else ""), type="primary", key="run_now"):
-            st.session_state["pending_after_id"] = run["id"] if run else 0
-            st.session_state["launched_at"] = now_warsaw()
-            start_run_process()
-            st.rerun()
-
-    panel()
+            db = open_db()
+            try:
+                db.set_setting(config.SETTING_MONTHLY_TARGET, int(target))
+                db.set_setting(config.SETTING_MIN_NB, int(min_nb))
+                db.set_setting(config.SETTING_AGGREGATORS, aggs)
+                db.set_setting(config.SETTING_SEARCH_COMPANIES, bool(search_companies))
+                db.set_setting(config.SETTING_NOTIFICATIONS, bool(notify))
+            finally:
+                db.close()
+            refresh("Zapisano ustawienia. Zmiany obowiązują od następnego przebiegu.")
 
 
 def settings_schedule(data: dict[str, Any]) -> None:
-    st.subheader("⏰ Harmonogram")
+    st.subheader("⏰ Automatyczne szukanie")
+    s = data["settings"]
+    freq = s.get(config.SETTING_FREQUENCY) or config.FREQ_WEEKLY
+    weekday = int(s.get(config.SETTING_RUN_WEEKDAY) or 0)
+    with st.form("schedule_form"):
+        c1, c2 = st.columns(2)
+        new_freq = c1.radio("Jak często", config.FREQUENCIES, index=config.FREQUENCIES.index(freq), horizontal=True)
+        new_day = c2.selectbox("W który dzień (dla „co tydzień”)", range(7), index=weekday,
+                               format_func=lambda d: config.WEEKDAY_NAMES[d])
+        if st.form_submit_button("💾 Zapisz harmonogram"):
+            db = open_db()
+            try:
+                db.set_setting(config.SETTING_FREQUENCY, new_freq)
+                db.set_setting(config.SETTING_RUN_WEEKDAY, int(new_day))
+            finally:
+                db.close()
+            refresh("Zapisano harmonogram — obowiązuje od razu, bez ponownej instalacji zadania.")
     info = scheduler_status()
     reg = info.get("registered")
     label = {True: "✅ zarejestrowany", False: "❌ niezarejestrowany", None: "❔ nieznany"}[reg]
     last_ok = data["last_ok"]
+    now = now_warsaw()
+    due, nxt = last_due_time(now, freq, weekday), next_run_time(now, freq, weekday)
     c1, c2, c3 = st.columns(3)
-    c1.metric("Harmonogram systemowy", label)
+    c1.metric("Zadanie systemowe", label)
     c2.metric("Ostatni udany przebieg", fmt_dt(last_ok["finished_at"]) if last_ok else "—")
-    nxt = info.get("next_run")
-    c3.metric("Następny przebieg", fmt_dt(nxt.isoformat()) if isinstance(nxt, datetime) else "—")
-    st.caption(f"{info.get('details', '')}. Jeśli komputer był wyłączony o {config.RUN_HOUR}:00, przebieg "
-               "uruchomi się po zalogowaniu/wybudzeniu (tryb --if-needed, najwyżej raz dziennie).")
+    c3.metric("Następny automatyczny", f"{WEEKDAYS[nxt.weekday()]} {nxt:%d.%m, %H:%M}")
+    when = (f"co tydzień ({config.WEEKDAY_NAMES[weekday]}) o {config.RUN_HOUR}:00" if freq == config.FREQ_WEEKLY
+            else f"codziennie o {config.RUN_HOUR}:00")
+    st.caption(f"Automatyczne szukanie: {when}. Jeśli komputer był wtedy wyłączony, szukanie nadrobi się po "
+               f"zalogowaniu/wybudzeniu (ostatni termin: {fmt_dt(due.isoformat())}). Poza harmonogramem użyj "
+               f"„🔍 Szukaj teraz” na górze strony. {info.get('details', '')}")
 
 
 def settings_costs(data: dict[str, Any]) -> None:
@@ -471,23 +725,28 @@ def settings_costs(data: dict[str, Any]) -> None:
     st.metric("Szacowany koszt w tym miesiącu", f"${data['monthly_cost']:.4f}")
     if data["runs"]:
         rows = [{
-            "#": r["id"], "Start": fmt_dt(r["started_at"]), "Tryb": r["trigger"], "Status": r["status"],
-            "Nowe": r["nowe"], "Zmienione": r["zmienione"], "Wywołania API": r["api_calls"],
+            "#": r["id"], "Start": fmt_dt(r["started_at"]), "Tryb": r["trigger"], "Zakres": r["zakres"],
+            "Status": r["status"], "Nowe": r["nowe"], "Zmienione": r["zmienione"], "Wywołania API": r["api_calls"],
             "Tokeny (we/wy)": f"{r['tokens_in']}/{r['tokens_out']}", "Koszt $": round(r["koszt_usd"] or 0, 4),
         } for r in data["runs"]]
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    if data["api_usage"]:
+        st.caption("Szukanie stron firm:")
+        st.dataframe(pd.DataFrame([{"Kiedy": fmt_dt(u["czas"]), "Cel": u["cel"], "Koszt $": round(u["koszt_usd"], 4)}
+                                   for u in data["api_usage"]]), hide_index=True, width="stretch")
     st.caption(f"Limit: {config.MAX_API_CALLS_PER_RUN} wywołań na przebieg. Modele: ekstrakcja {config.MODEL_EXTRACT}, "
-               f"ocena {config.MODEL_SCORE}.")
+               f"ocena {config.MODEL_SCORE}, szukanie stron firm {config.MODEL_FINDER}.")
 
 
 def tab_settings(data: dict[str, Any]) -> None:
+    just_added_search()
     settings_clients(data)
     st.divider()
-    settings_general(data)
-    st.divider()
-    settings_run_panel()
+    settings_niches(data)
     st.divider()
     settings_schedule(data)
+    st.divider()
+    settings_general(data)
     st.divider()
     settings_costs(data)
 
@@ -513,7 +772,8 @@ def main() -> None:
 
     if not data["events"]:
         cmd = "python run_agent.py --dry-run" if DEMO else "python run_agent.py"
-        st.info(f"Baza jest pusta. Uruchom `{cmd}` (albo przycisk „Uruchom przebieg teraz” w zakładce ⚙️ Ustawienia).")
+        st.info(f"Baza jest pusta. Kliknij „🔍 Szukaj teraz” powyżej (albo uruchom `{cmd}`). "
+                "Firmy i nisze dodasz w zakładce ⚙️ Ustawienia.")
 
     filtered = apply_filters(data["events"], f)
     visible_ids = {e["id"] for e in filtered}
@@ -542,4 +802,5 @@ def main() -> None:
         tab_settings(data)
 
 
-main()
+if __name__ == "__main__":  # streamlit uruchamia skrypt jako __main__; import w testach nie rysuje UI
+    main()

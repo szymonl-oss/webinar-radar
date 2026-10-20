@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -16,13 +18,34 @@ TAB_LABELS = ["🔥 Dzisiaj", "🆕 Nowe", "🔄 Zmiany", "📅 Najbliższe 7 dn
 @pytest.fixture
 def app(db_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", db_path)
+    monkeypatch.setattr(config, "DEMO_DB_PATH", db_path)
 
-    def make():
+    def make(demo: bool = False):
+        monkeypatch.setattr(sys, "argv", ["dashboard.py"] + (["--demo"] if demo else []))
         at = AppTest.from_file(APP, default_timeout=30)
         at.run()
         return at
 
     return make
+
+
+@pytest.fixture
+def popen_calls(monkeypatch):
+    calls = []
+    real_popen = subprocess.Popen
+
+    def fake_popen(cmd, *args, **kw):
+        if any("run_agent.py" in str(c) for c in cmd):  # przebieg w tle — tylko zapisujemy argumenty
+            calls.append([str(c) for c in cmd])
+            return None
+        return real_popen(cmd, *args, **kw)  # np. status harmonogramu
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    return calls
+
+
+def _submit(at, label):
+    next(b for b in at.button if b.label == label).click().run()
 
 
 def _all_text(at) -> str:
@@ -36,6 +59,7 @@ def test_empty_database(app):
     assert not at.exception
     assert [t.label for t in at.tabs] == TAB_LABELS
     assert any("Baza jest pusta" in i.value for i in at.info)
+    assert at.button(key="search_now") is not None  # „Szukaj teraz” w nagłówku
     assert "Trafne webinary w tym miesiącu: 0 / 10" in _all_text(at)
 
 
@@ -98,3 +122,63 @@ def test_save_clients_diff(db_path, monkeypatch):
     db.close()
     assert clients[0]["nazwa"] not in names and names["Nowy Klient"]["strony_www"] == ["https://nowy.pl/webinary"]
     assert names[clients[1]["nazwa"]]["aktywny"] is False
+
+
+def test_add_niche_from_dashboard(app, db_path, popen_calls):
+    at = app()
+    at.text_input(key="an_nazwa").input("Fintech")
+    at.text_input(key="an_slowa").input("płatności, BLIK")
+    _submit(at, "Dodaj niszę")
+    assert not at.exception
+    db = Database(db_path)
+    niche = next(n for n in db.list_niches() if n["nazwa"] == "Fintech")
+    db.close()
+    assert niche["slowa_kluczowe"] == ["Fintech", "płatności", "BLIK"] and niche["aktywna"]
+    assert any("Dodano niszę Fintech" in s.value for s in at.success)
+    at.button(key="search_just_added").click().run()  # „Szukaj teraz: Fintech”
+    assert popen_calls and popen_calls[-1][-2:] == ["--niche", "Fintech"]
+
+
+def test_add_company_with_demo_finder_and_accept(app, db_path):
+    at = app(demo=True)
+    at.text_input(key="ac_nazwa").input("Bank Nowy")
+    at.text_input(key="ac_branza").input("bankowość")
+    _submit(at, "Dodaj firmę")
+    assert not at.exception
+    assert any("Podpowiedź dla Bank Nowy" in m.value for m in at.markdown)
+    at.button(key="finder_accept").click().run()
+    db = Database(db_path)
+    client = next(c for c in db.list_clients() if c["nazwa"] == "Bank Nowy")
+    db.close()
+    assert client["strony_www"] == ["https://www.bank-nowy.pl/wydarzenia/"]
+    assert client["linkedin_url"] == "https://www.linkedin.com/company/bank-nowy/"
+
+
+def test_add_company_duplicate_is_rejected(app):
+    at = app()
+    at.text_input(key="ac_nazwa").input("Comarch")
+    at.checkbox(key="ac_find").uncheck()
+    _submit(at, "Dodaj firmę")
+    assert any("już jest na liście" in e.value for e in at.error)
+
+
+def test_search_now_with_scope(app, popen_calls):
+    at = app()
+    at.selectbox(key="search_scope").select("Nisza: AI").run()
+    at.button(key="search_now").click().run()
+    assert not at.exception
+    assert popen_calls[-1][-3:] == ["--force", "--niche", "AI"]
+    at2 = app()
+    at2.button(key="search_now").click().run()
+    assert popen_calls[-1][-1] == "--force"  # pełny przebieg
+
+
+def test_schedule_settings_saved(app, db_path):
+    at = app()
+    at.radio[0].set_value(config.FREQ_WEEKLY)
+    next(sb for sb in at.selectbox if sb.label.startswith("W który dzień")).select_index(4)  # piątek
+    _submit(at, "💾 Zapisz harmonogram")
+    db = Database(db_path)
+    assert db.get_setting(config.SETTING_RUN_WEEKDAY) == 4 and db.get_setting(config.SETTING_FREQUENCY) == config.FREQ_WEEKLY
+    db.close()
+    assert any("piątek" in c.value for c in at.caption)

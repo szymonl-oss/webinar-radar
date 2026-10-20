@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -77,7 +77,8 @@ CREATE TABLE IF NOT EXISTS runs (
     koszt_usd REAL NOT NULL DEFAULT 0,
     etap TEXT,
     postep REAL NOT NULL DEFAULT 0,
-    komunikat TEXT
+    komunikat TEXT,
+    zakres TEXT NOT NULL DEFAULT 'pełny'
 );
 
 CREATE TABLE IF NOT EXISTS source_status (
@@ -108,6 +109,24 @@ CREATE TABLE IF NOT EXISTS settings (
     wartosc TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS niches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nazwa TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    slowa_kluczowe TEXT NOT NULL DEFAULT '[]',
+    aktywna INTEGER NOT NULL DEFAULT 1,
+    dodana TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS api_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    czas TEXT NOT NULL,
+    cel TEXT NOT NULL,
+    model TEXT,
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    koszt_usd REAL NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS page_hashes (
     zrodlo TEXT PRIMARY KEY,
     hash TEXT NOT NULL,
@@ -117,6 +136,9 @@ CREATE TABLE IF NOT EXISTS page_hashes (
 
 JSON_EVENT_FIELDS = ("prowadzacy", "tematyka", "zrodla")
 _SEEDED_KEY = "_seeded_clients"
+_NICHES_MIGRATED_KEY = "_niches_migrated"
+# Kolumny dodane po pierwszym wydaniu — ALTER TABLE dla istniejących baz.
+_ADDED_COLUMNS = {"runs": {"zakres": "TEXT NOT NULL DEFAULT 'pełny'"}, "events": {"title_key": "TEXT"}}
 
 
 def dumps(value: Any) -> str:
@@ -144,7 +166,9 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
+        self._add_missing_columns()
         self.conn.executescript(SCHEMA)
+        self._migrate_niches()
         if seed:
             self.seed_defaults()
 
@@ -160,6 +184,34 @@ class Database:
         except Exception:
             self.conn.rollback()
             raise
+
+    # --- migracje ---------------------------------------------------------------------------
+
+    def _add_missing_columns(self) -> None:
+        """Dodaje kolumny z nowszych wersji do istniejących tabel (przed CREATE INDEX w SCHEMA)."""
+        for table, cols in _ADDED_COLUMNS.items():
+            existing = {r["name"] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if not existing:
+                continue  # tabela powstanie z pełnym schematem
+            for col, ddl in cols.items():
+                if col not in existing:
+                    self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+        self.conn.commit()
+
+    def _migrate_niches(self) -> None:
+        """Jednorazowo: nisze z dawnej listy branż (settings „branze”) albo z config.TOPICS."""
+        with self.tx() as c:
+            if c.execute("SELECT 1 FROM settings WHERE klucz=?", (_NICHES_MIGRATED_KEY,)).fetchone():
+                return
+            row = c.execute("SELECT wartosc FROM settings WHERE klucz=?", (config.LEGACY_SETTING_TOPICS,)).fetchone()
+            selected = json.loads(row["wartosc"]) if row else list(config.TOPICS)
+            names = list(dict.fromkeys(list(config.TOPICS) + list(selected)))
+            for name in names:
+                c.execute(
+                    "INSERT OR IGNORE INTO niches(nazwa, slowa_kluczowe, aktywna, dodana) VALUES (?, ?, ?, ?)",
+                    (name, dumps(config.DEFAULT_NICHE_KEYWORDS.get(name, [])), int(name in selected), now_iso()),
+                )
+            c.execute("INSERT INTO settings(klucz, wartosc) VALUES (?, 'true')", (_NICHES_MIGRATED_KEY,))
 
     # --- dane startowe -----------------------------------------------------------------------
 
@@ -249,13 +301,79 @@ class Database:
         with self.tx() as c:
             c.execute("DELETE FROM target_clients WHERE id=?", (client_id,))
 
+    # --- nisze -------------------------------------------------------------------------------
+
+    def list_niches(self, active_only: bool = False) -> list[dict[str, Any]]:
+        q = "SELECT * FROM niches" + (" WHERE aktywna=1" if active_only else "") + " ORDER BY nazwa COLLATE NOCASE"
+        out = []
+        for row in self.conn.execute(q):
+            d = dict(row)
+            d["slowa_kluczowe"] = json.loads(d["slowa_kluczowe"] or "[]")
+            d["aktywna"] = bool(d["aktywna"])
+            out.append(d)
+        return out
+
+    def add_niche(self, nazwa: str, slowa_kluczowe: list[str] | str | None = None, aktywna: bool = True) -> int:
+        nazwa = nazwa.strip()
+        if not nazwa:
+            raise ValueError("Nazwa niszy nie może być pusta")
+        try:
+            with self.tx() as c:
+                cur = c.execute(
+                    "INSERT INTO niches(nazwa, slowa_kluczowe, aktywna, dodana) VALUES (?, ?, ?, ?)",
+                    (nazwa, dumps(clean_keywords(slowa_kluczowe)), int(aktywna), now_iso()),
+                )
+                return int(cur.lastrowid)
+        except sqlite3.IntegrityError as exc:
+            raise ValueError(f"Nisza „{nazwa}” już istnieje") from exc
+
+    def update_niche(self, niche_id: int, **fields: Any) -> None:
+        allowed = {"nazwa", "slowa_kluczowe", "aktywna"}
+        sets, vals = [], []
+        for k, v in fields.items():
+            if k not in allowed:
+                raise ValueError(f"Nieznane pole niszy: {k}")
+            if k == "slowa_kluczowe":
+                v = dumps(clean_keywords(v))
+            elif k == "aktywna":
+                v = int(bool(v))
+            elif k == "nazwa":
+                v = str(v).strip()
+                if not v:
+                    raise ValueError("Nazwa niszy nie może być pusta")
+            sets.append(f"{k}=?")
+            vals.append(v)
+        if not sets:
+            return
+        try:
+            with self.tx() as c:
+                c.execute(f"UPDATE niches SET {', '.join(sets)} WHERE id=?", (*vals, niche_id))
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("Nisza o tej nazwie już istnieje") from exc
+
+    def delete_niche(self, niche_id: int) -> None:
+        with self.tx() as c:
+            c.execute("DELETE FROM niches WHERE id=?", (niche_id,))
+
+    # --- koszty spoza przebiegów -------------------------------------------------------------
+
+    def record_api_usage(self, cel: str, model: str | None, tokens_in: int, tokens_out: int, koszt_usd: float) -> None:
+        with self.tx() as c:
+            c.execute(
+                "INSERT INTO api_usage(czas, cel, model, tokens_in, tokens_out, koszt_usd) VALUES (?, ?, ?, ?, ?, ?)",
+                (now_iso(), cel, model, tokens_in, tokens_out, koszt_usd),
+            )
+
+    def list_api_usage(self, limit: int = 20) -> list[dict[str, Any]]:
+        return [dict(r) for r in self.conn.execute("SELECT * FROM api_usage ORDER BY id DESC LIMIT ?", (limit,))]
+
     # --- przebiegi ---------------------------------------------------------------------------
 
-    def start_run(self, trigger: str) -> int:
+    def start_run(self, trigger: str, zakres: str = config.SCOPE_FULL) -> int:
         with self.tx() as c:
             cur = c.execute(
-                "INSERT INTO runs(started_at, status, trigger, etap) VALUES (?, ?, ?, 'start')",
-                (now_iso(), config.RUN_RUNNING, trigger),
+                "INSERT INTO runs(started_at, status, trigger, etap, zakres) VALUES (?, ?, ?, 'start', ?)",
+                (now_iso(), config.RUN_RUNNING, trigger, zakres),
             )
             return int(cur.lastrowid)
 
@@ -287,24 +405,32 @@ class Database:
         row = self.conn.execute(q + " ORDER BY id DESC LIMIT 1", config.RUN_SUCCESS_STATUSES).fetchone()
         return dict(row) if row else None
 
-    def has_successful_run_on(self, day_iso: str) -> bool:
-        """Czy danego dnia (Warsaw, YYYY-MM-DD) był udany przebieg (nie licząc dry-run)."""
-        row = self.conn.execute(
-            "SELECT 1 FROM runs WHERE status IN (?, ?) AND substr(started_at, 1, 10)=? AND COALESCE(trigger, '') != ? LIMIT 1",
-            (*config.RUN_SUCCESS_STATUSES, day_iso, config.TRIGGER_DRY_RUN),
-        ).fetchone()
-        return row is not None
+    def has_successful_full_run_since(self, since: datetime) -> bool:
+        """Czy od `since` był udany pełny przebieg (bez dry-run i bez przebiegów zawężonych do firmy/niszy)."""
+        since_utc = since.astimezone(timezone.utc)
+        for r in self.conn.execute(
+            "SELECT started_at FROM runs WHERE status IN (?, ?) AND COALESCE(zakres, ?)=? AND COALESCE(trigger, '') != ?",
+            (*config.RUN_SUCCESS_STATUSES, config.SCOPE_FULL, config.SCOPE_FULL, config.TRIGGER_DRY_RUN),
+        ):
+            started = datetime.fromisoformat(r["started_at"])
+            if started.astimezone(timezone.utc) >= since_utc:
+                return True
+        return False
 
     def list_runs(self, limit: int = 30) -> list[dict[str, Any]]:
         return [dict(r) for r in self.conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,))]
 
     def monthly_cost(self, now: datetime | None = None) -> float:
+        """Koszt API w bieżącym miesiącu: przebiegi + szukanie stron firm."""
         start, end = month_bounds(now)
-        row = self.conn.execute(
-            "SELECT COALESCE(SUM(koszt_usd), 0) AS s FROM runs WHERE started_at >= ? AND started_at < ?",
-            (start.isoformat(), end.isoformat()),
-        ).fetchone()
-        return float(row["s"])
+        total = 0.0
+        for table, col in (("runs", "started_at"), ("api_usage", "czas")):
+            row = self.conn.execute(
+                f"SELECT COALESCE(SUM(koszt_usd), 0) AS s FROM {table} WHERE {col} >= ? AND {col} < ?",
+                (start.isoformat(), end.isoformat()),
+            ).fetchone()
+            total += float(row["s"])
+        return total
 
     # --- statusy źródeł ----------------------------------------------------------------------
 
@@ -445,3 +571,17 @@ def _clean_urls(urls: list[str] | str | None) -> list[str]:
     if isinstance(urls, str):
         urls = urls.replace(",", "\n").splitlines()
     return [u.strip() for u in urls if u and u.strip()]
+
+
+def clean_keywords(words: list[str] | str | None) -> list[str]:
+    """Lista słów kluczowych z tekstu („a, b; c” / linie) lub listy — bez pustych i duplikatów."""
+    if words is None:
+        return []
+    if isinstance(words, str):
+        words = words.replace(";", ",").replace("\n", ",").split(",")
+    out: list[str] = []
+    for w in words:
+        w = str(w).strip()
+        if w and w.lower() not in {x.lower() for x in out}:
+            out.append(w)
+    return out
