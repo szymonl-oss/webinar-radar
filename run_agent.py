@@ -1,0 +1,304 @@
+"""Orkiestrator: scrape → process → zapis → wpis do `runs`.
+
+Przykłady:
+    python run_agent.py                 # pełny przebieg
+    python run_agent.py --if-needed     # tylko jeśli dziś (Warsaw) nie było udanego przebiegu i jest po 9:00
+    python run_agent.py --dry-run       # fixture'y z tests/fixtures/, bez internetu i API (baza demo)
+    python run_agent.py --company Comarch
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import subprocess
+import sys
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import IO, Any
+
+import config
+from costs import UsageTracker
+from database import Database
+from dates import now_warsaw
+from processor import ClaudeLLM, FixtureLLM, Processor
+from scraper import FixtureFetcher, Scraper, build_sources
+
+log = logging.getLogger("webinar_radar")
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_LOCKED = 2
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="New Business Webinar Radar — przebieg agenta")
+    p.add_argument("--dry-run", action="store_true", help="użyj fixture'ów zamiast internetu i API (baza demo)")
+    p.add_argument("--company", metavar="NAZWA", help="skanuj tylko jednego klienta docelowego")
+    p.add_argument("--if-needed", action="store_true",
+                   help="uruchom tylko, jeśli dziś nie było udanego przebiegu i jest już po RUN_HOUR")
+    p.add_argument("--force", action="store_true", help="uruchom ręcznie niezależnie od --if-needed")
+    p.add_argument("--db", metavar="ŚCIEŻKA", help="inna baza danych (domyślnie webinars.db / webinars_demo.db)")
+    return p.parse_args(argv)
+
+
+def setup_logging() -> None:
+    """Log do logs/agent.log z rotacją + konsola (jeśli istnieje — pythonw.exe nie ma konsoli)."""
+    root = logging.getLogger("webinar_radar")
+    if root.handlers:
+        return
+    root.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    config.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    fh = RotatingFileHandler(config.LOG_FILE, maxBytes=1_000_000, backupCount=5, encoding="utf-8")
+    fh.setFormatter(fmt)
+    root.addHandler(fh)
+    if sys.stderr is not None:
+        sh = logging.StreamHandler(sys.stderr)
+        sh.setFormatter(fmt)
+        root.addHandler(sh)
+
+
+def load_env() -> None:
+    """Klucz API wyłącznie ze zmiennej środowiskowej lub pliku .env obok aplikacji."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:  # pragma: no cover
+        return
+    load_dotenv(config.BASE_DIR / ".env", override=False)
+
+
+# --- Blokada pliku ----------------------------------------------------------------------------
+
+
+class AlreadyRunning(RuntimeError):
+    pass
+
+
+class RunLock:
+    """Blokada systemowa na pliku run.lock — zwalniana automatycznie, gdy proces zginie."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = Path(path or config.LOCK_PATH)
+        self._fh: IO[str] | None = None
+
+    def acquire(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(self.path, "a+", encoding="utf-8")
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            fh.close()
+            raise AlreadyRunning("Inny przebieg już trwa") from exc
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"{os.getpid()} {datetime.now().isoformat(timespec='seconds')}\n")
+        fh.flush()
+        self._fh = fh
+
+    def release(self) -> None:
+        if self._fh is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                self._fh.seek(0)
+                msvcrt.locking(self._fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self._fh.fileno(), fcntl.LOCK_UN)
+        finally:
+            self._fh.close()
+            self._fh = None
+
+    def __enter__(self) -> "RunLock":
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.release()
+
+
+# --- Logika --if-needed -----------------------------------------------------------------------
+
+
+def should_run_today(db: Database, now: datetime | None = None) -> tuple[bool, str]:
+    """Czy harmonogram ma uruchomić przebieg teraz (Warsaw)."""
+    now = now or now_warsaw()
+    if now.hour < config.RUN_HOUR:
+        return False, f"jest przed {config.RUN_HOUR}:00 — czekam na zaplanowaną godzinę"
+    if db.has_successful_run_on(now.date().isoformat()):
+        return False, "dziś był już udany przebieg"
+    return True, "brak udanego przebiegu dzisiaj"
+
+
+# --- Powiadomienia (opcjonalne) ---------------------------------------------------------------
+
+
+def send_notification(title: str, message: str) -> None:
+    """Powiadomienie systemowe; błędy są ignorowane (to tylko dodatek)."""
+    try:
+        if sys.platform == "win32":
+            ps = (
+                "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null;"
+                "$t=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+                "$x=$t.GetElementsByTagName('text');"
+                f"$x.Item(0).AppendChild($t.CreateTextNode('{_ps_escape(title)}')) > $null;"
+                f"$x.Item(1).AppendChild($t.CreateTextNode('{_ps_escape(message)}')) > $null;"
+                "$app='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
+                "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($t))"
+            )
+            subprocess.run(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                           timeout=20, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        elif sys.platform == "darwin":
+            script = f'display notification "{_as_escape(message)}" with title "{_as_escape(title)}"'
+            subprocess.run(["osascript", "-e", script], timeout=20, check=False)
+        else:
+            subprocess.run(["notify-send", title, message], timeout=20, check=False)
+    except Exception as exc:  # brak notify-send itp.
+        log.info("Nie udało się wysłać powiadomienia: %s", exc)
+
+
+def _ps_escape(text: str) -> str:
+    return text.replace("'", "''")
+
+
+def _as_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace('"', '\\"')
+
+
+# --- Przebieg ---------------------------------------------------------------------------------
+
+
+def execute(db: Database, run_id: int, dry_run: bool, company: str | None) -> dict[str, Any]:
+    """Właściwy przebieg. Zwraca podsumowanie; wyjątki obsługuje `main`."""
+    settings = db.get_settings()
+    clients = db.list_clients(active_only=True)
+    sources = build_sources(clients, settings, company)
+    if company and not sources:
+        raise ValueError(f"Nie znaleziono aktywnego klienta „{company}” ze stronami WWW")
+    log.info("Przebieg #%d: %d źródeł%s", run_id, len(sources), " (dry-run)" if dry_run else "")
+
+    scraper = Scraper(fetch=FixtureFetcher(), delay_s=0, sleep=lambda s: None) if dry_run else Scraper()
+
+    def scrape_progress(i: int, n: int, name: str) -> None:
+        db.update_run_progress(run_id, f"Pobieranie: {name} ({i + 1}/{n})", 0.05 + 0.45 * i / max(n, 1))
+
+    pages = scraper.scrape(sources, db.get_page_hash, on_progress=scrape_progress)
+    for p in pages:
+        db.record_source_status(run_id, p.source.nazwa, p.url, p.ok, http_status=p.http_status,
+                                komunikat=p.error, pominieto_hash=p.ok and not p.changed)
+
+    tracker = UsageTracker()
+    llm = FixtureLLM(tracker) if dry_run else ClaudeLLM(tracker)
+    proc = Processor(db, llm, tracker, run_id)
+
+    def process_progress(i: int, n: int) -> None:
+        db.update_run_progress(run_id, f"Analiza stron ({i + 1}/{n})", 0.5 + 0.35 * i / max(n, 1))
+
+    stats = proc.process_pages(pages, on_progress=process_progress)
+    db.update_run_progress(run_id, "Ocena New Business", 0.9)
+    proc.score_pending()
+
+    failed_sources = [p for p in pages if not p.ok]
+    if pages and len(failed_sources) == len(pages):
+        status = config.RUN_ERROR
+    elif failed_sources or stats.pages_failed or stats.budget_exceeded or stats.errors:
+        status = config.RUN_PARTIAL
+    else:
+        status = config.RUN_OK
+    return {
+        "status": status, "stats": stats, "tracker": tracker,
+        "failed_sources": [f"{p.source.nazwa}: {p.error}" for p in failed_sources],
+        "pages": len(pages),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    setup_logging()
+    load_env()
+    db_path = Path(args.db) if args.db else (config.DEMO_DB_PATH if args.dry_run else config.DB_PATH)
+    db = Database(db_path)
+    try:
+        if args.if_needed and not args.force:
+            ok, reason = should_run_today(db)
+            if not ok:
+                log.info("--if-needed: pomijam (%s)", reason)
+                return EXIT_OK
+        lock = RunLock()
+        try:
+            lock.acquire()
+        except AlreadyRunning:
+            log.warning("Inny przebieg już trwa — kończę")
+            return EXIT_OK if args.if_needed else EXIT_LOCKED
+        try:
+            if args.if_needed and not args.force:
+                ok, reason = should_run_today(db)  # ponownie, już pod blokadą
+                if not ok:
+                    log.info("--if-needed: pomijam (%s)", reason)
+                    return EXIT_OK
+            return _run_locked(db, args)
+        finally:
+            lock.release()
+    finally:
+        db.close()
+
+
+def _run_locked(db: Database, args: argparse.Namespace) -> int:
+    if args.dry_run:
+        trigger = config.TRIGGER_DRY_RUN
+    elif args.if_needed and not args.force:
+        trigger = config.TRIGGER_SCHEDULE
+    else:
+        trigger = config.TRIGGER_MANUAL
+    run_id = db.start_run(trigger)
+    if not args.dry_run and not os.environ.get("ANTHROPIC_API_KEY"):
+        msg = "Brak ANTHROPIC_API_KEY (ustaw w pliku .env lub w zmiennych środowiskowych)"
+        log.error(msg)
+        db.finish_run(run_id, config.RUN_ERROR, komunikat=msg)
+        return EXIT_ERROR
+    try:
+        result = execute(db, run_id, args.dry_run, args.company)
+    except Exception as exc:
+        name = type(exc).__name__
+        msg = "Nieprawidłowy klucz API (AuthenticationError)" if name == "AuthenticationError" else f"{name}: {exc}"
+        log.exception("Przebieg #%d zakończony błędem: %s", run_id, msg)
+        db.finish_run(run_id, config.RUN_ERROR, komunikat=msg[:1000])
+        return EXIT_ERROR
+
+    stats, tracker = result["stats"], result["tracker"]
+    notes = result["failed_sources"] + stats.errors
+    db.finish_run(
+        run_id, result["status"], nowe=stats.nowe, zmienione=stats.zmienione, api_calls=tracker.calls,
+        tokens_in=tracker.tokens_in, tokens_out=tracker.tokens_out, koszt_usd=round(tracker.cost, 6),
+        komunikat="\n".join(notes)[:4000] or None,
+    )
+    target = int(db.get_setting(config.SETTING_MONTHLY_TARGET) or config.MONTHLY_TARGET)
+    month_count = db.monthly_relevant_count()
+    log.info(
+        "Podsumowanie #%d [%s]: nowe=%d (trafne=%d), zmienione=%d, trafne w tym miesiącu=%d/%d, "
+        "wywołania API=%d, koszt≈$%.4f, strony pominięte (bez zmian)=%d, niedostępne źródła=%d",
+        run_id, result["status"], stats.nowe, stats.nowe_trafne, stats.zmienione, month_count, target,
+        tracker.calls, tracker.cost, stats.pages_skipped_hash, len(result["failed_sources"]),
+    )
+    if not args.dry_run and db.get_setting(config.SETTING_NOTIFICATIONS):
+        send_notification("Webinar Radar",
+                          f"Nowe trafne webinary: {stats.nowe_trafne} · cel miesiąca {month_count}/{target}")
+    return EXIT_OK if result["status"] != config.RUN_ERROR else EXIT_ERROR
+
+
+if __name__ == "__main__":
+    sys.exit(main())

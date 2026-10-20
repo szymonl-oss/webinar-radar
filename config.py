@@ -14,6 +14,8 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("WEBINAR_RADAR_DB", BASE_DIR / "webinars.db"))
+# `--dry-run` pisze do osobnej bazy demo, żeby fikcyjne wydarzenia nie trafiły do prawdziwych danych.
+DEMO_DB_PATH = Path(os.environ.get("WEBINAR_RADAR_DEMO_DB", BASE_DIR / "webinars_demo.db"))
 LOG_DIR = Path(os.environ.get("WEBINAR_RADAR_LOG_DIR", BASE_DIR / "logs"))
 LOG_FILE = LOG_DIR / "agent.log"
 LOCK_PATH = Path(os.environ.get("WEBINAR_RADAR_LOCK", BASE_DIR / "run.lock"))

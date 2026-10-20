@@ -1,0 +1,11 @@
+{
+  "https://www.comarch.pl/": "comarch_home.html",
+  "https://www.comarch.pl/wydarzenia/": "comarch_wydarzenia.html",
+  "https://pl.asseco.com/": "asseco_home.html",
+  "https://pl.asseco.com/webinary/": "asseco_webinary.html",
+  "https://www.microsoft.com/pl-pl/events": "microsoft_events.html",
+  "https://crossweb.pl/wydarzenia/": "crossweb.html",
+  "https://www.eventbrite.pl/d/poland/*": "eventbrite.html",
+  "https://www.meetup.com/find/*": "meetup.html",
+  "https://www.konferencjebankowe.pl/": "!timeout"
+}
