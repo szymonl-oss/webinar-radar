@@ -1,151 +1,200 @@
 {
-  "AI": [
-    {
-      "firma": "PyData Warsaw",
-      "tytul": "PyData Warsaw: LLM w produkcji",
-      "opis": "Meetup o wdrażaniu modeli językowych.",
-      "data_raw": "{{D+1|dmy}}",
-      "godzina_raw": "18:30",
-      "strefa_raw": "CEST",
-      "prowadzacy": [
-        "Kamil Wiśniewski (Comarch)"
-      ],
-      "rola_firmy": "organizator",
-      "tematyka": [
-        "AI",
-        "Data"
-      ],
-      "link_zapisy": "https://www.meetup.com/pydata-warsaw/events/987/",
-      "link_zrodlo": "https://www.meetup.com/pydata-warsaw/events/987/"
-    },
-    {
-      "firma": "AI Poland Community",
-      "tytul": "GenAI w praktyce — webinar dla zespołów IT",
-      "opis": "Webinar na LinkedIn Live o wdrożeniach GenAI.",
-      "data_raw": "{{D+8}}",
-      "godzina_raw": "12:00",
-      "strefa_raw": null,
-      "prowadzacy": [],
-      "rola_firmy": "organizator",
-      "tematyka": [
-        "AI"
-      ],
-      "link_zapisy": "https://www.linkedin.com/events/genai-w-praktyce-7123456789/",
-      "link_zrodlo": "https://www.linkedin.com/events/genai-w-praktyce-7123456789/"
-    }
-  ],
-  "Bankowość": [
-    {
-      "firma": "Forum IT Bankowości",
-      "tytul": "Chmura w bankowości 2026 — webinar",
-      "opis": "Migracje do chmury w bankach, wymogi KNF i DORA.",
-      "data_raw": "{{D+9|dmy}}",
-      "godzina_raw": "10:00",
-      "strefa_raw": null,
-      "prowadzacy": [],
-      "rola_firmy": "organizator",
-      "tematyka": [
-        "Bankowość",
-        "Cloud"
-      ],
-      "link_zapisy": "https://forum-it-bankowosci.example.pl/2026/rejestracja",
-      "link_zrodlo": "https://forum-it-bankowosci.example.pl/2026/rejestracja"
-    },
-    {
-      "firma": "Bank Hipoteczny",
-      "tytul": "Kredyty hipoteczne 2027 — prognozy",
-      "opis": "Webinar dla klientów indywidualnych.",
-      "data_raw": "{{D+5|dmy}}",
-      "godzina_raw": "17:00",
-      "strefa_raw": null,
-      "prowadzacy": [],
-      "rola_firmy": "organizator",
-      "tematyka": [
-        "Bankowość"
-      ],
-      "link_zapisy": "https://bank-hipoteczny.example.pl/webinar",
-      "link_zrodlo": "https://bank-hipoteczny.example.pl/webinar"
-    }
-  ],
-  "Data": [
-    {
-      "firma": "Data Engineering Warsaw",
-      "tytul": "Meetup Data Engineering Warsaw #42",
-      "opis": "Meetup, Warszawa.",
-      "data_raw": "{{D+2|dmy}}",
-      "godzina_raw": "18:00",
-      "strefa_raw": null,
-      "prowadzacy": [],
-      "rola_firmy": "organizator",
-      "tematyka": [
-        "Data"
-      ],
-      "link_zapisy": "https://crossweb.pl/event/data-eng-42/",
-      "link_zrodlo": "https://crossweb.pl/event/data-eng-42/"
-    },
-    {
-      "firma": "DevOps Polska",
-      "tytul": "DevOps Days Kraków",
-      "opis": "Konferencja w Krakowie.",
-      "data_raw": "{{D-3|dmy}}",
-      "godzina_raw": "9:00",
-      "strefa_raw": null,
-      "prowadzacy": [],
-      "rola_firmy": "organizator",
-      "tematyka": [
-        "IT"
-      ],
-      "link_zapisy": "https://crossweb.pl/event/devops-days-krakow/",
-      "link_zrodlo": "https://crossweb.pl/event/devops-days-krakow/"
-    }
-  ],
-  "HR": [
-    {
-      "firma": "HR Tech Polska",
-      "tytul": "Employer branding w IT – webinar",
-      "opis": "Webinar online.",
-      "data_raw": "{{D+6|dmy}}",
-      "godzina_raw": "12:00",
-      "strefa_raw": null,
-      "prowadzacy": [],
-      "rola_firmy": "organizator",
-      "tematyka": [
-        "HR",
-        "IT"
-      ],
-      "link_zapisy": "https://crossweb.pl/event/employer-branding-it/",
-      "link_zrodlo": "https://crossweb.pl/event/employer-branding-it/"
-    },
-    {
-      "firma": "Agencja X",
-      "tytul": "Social media dla e-commerce",
-      "opis": "Webinar online o marketingu.",
-      "data_raw": "{{D+4|dmy}}",
-      "godzina_raw": "17:00",
-      "strefa_raw": null,
-      "prowadzacy": [],
-      "rola_firmy": "organizator",
-      "tematyka": [],
-      "link_zapisy": "https://www.facebook.com/events/123456789/",
-      "link_zrodlo": "https://www.facebook.com/events/123456789/"
-    }
-  ],
-  "IT": [
-    {
-      "firma": "Microsoft",
-      "tytul": "AI Tour Warszawa: Copilot w przedsiębiorstwie",
-      "opis": "Warszawa.",
-      "data_raw": "{{D+3|dmy}}",
-      "godzina_raw": "9:30",
-      "strefa_raw": null,
-      "prowadzacy": [],
-      "rola_firmy": "organizator",
-      "tematyka": [
-        "AI"
-      ],
-      "link_zapisy": "https://msevents.microsoft.com/event?id=123",
-      "link_zrodlo": "https://msevents.microsoft.com/event?id=123"
-    }
-  ],
-  "Cybersecurity": "ERROR"
+  "internet": {
+    "AI": [
+      {
+        "firma": "PyData Warsaw",
+        "tytul": "PyData Online: LLM w produkcji — webinar",
+        "opis": "Webinar o wdrażaniu modeli językowych.",
+        "data_raw": "{{D+1|iso}}",
+        "godzina_raw": "18:30",
+        "strefa_raw": "CEST",
+        "prowadzacy": [
+          "Kamil Wiśniewski (Comarch)"
+        ],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [
+          "AI",
+          "Data"
+        ],
+        "link_zapisy": "https://www.meetup.com/pydata-warsaw/events/987/",
+        "link_zrodlo": "https://www.meetup.com/pydata-warsaw/events/987/"
+      }
+    ],
+    "Bankowość": [
+      {
+        "firma": "Forum IT Bankowości",
+        "tytul": "Chmura w bankowości 2026 — webinar",
+        "opis": "Migracje do chmury w bankach, wymogi KNF i DORA.",
+        "data_raw": "{{D+9|iso}}",
+        "godzina_raw": "10:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [
+          "Bankowość",
+          "Cloud"
+        ],
+        "link_zapisy": "https://forum-it-bankowosci.example.pl/2026/rejestracja",
+        "link_zrodlo": "https://forum-it-bankowosci.example.pl/2026/rejestracja"
+      },
+      {
+        "firma": "Bank Hipoteczny",
+        "tytul": "Kredyty hipoteczne 2027 — webinar",
+        "opis": "Webinar dla klientów indywidualnych.",
+        "data_raw": "{{D+5|iso}}",
+        "godzina_raw": "17:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [
+          "Bankowość"
+        ],
+        "link_zapisy": "https://bank-hipoteczny.example.pl/webinar",
+        "link_zrodlo": "https://bank-hipoteczny.example.pl/webinar"
+      },
+      {
+        "firma": "Forum Banków",
+        "tytul": "Bankowość mobilna — webinar archiwalny",
+        "opis": "Nagranie z 2016 roku.",
+        "data_raw": "2016-05-12",
+        "godzina_raw": "10:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [
+          "Bankowość"
+        ],
+        "link_zapisy": "https://forum-bankow.example.pl/2016/webinar",
+        "link_zrodlo": "https://forum-bankow.example.pl/2016/webinar"
+      }
+    ],
+    "Data": [
+      {
+        "firma": "Data Engineering Warsaw",
+        "tytul": "Data Engineering Warsaw #42 — webinar",
+        "opis": "Webinar online.",
+        "data_raw": "{{D+2|iso}}",
+        "godzina_raw": "18:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [
+          "Data"
+        ],
+        "link_zapisy": "https://crossweb.pl/event/data-eng-42/",
+        "link_zrodlo": "https://crossweb.pl/event/data-eng-42/"
+      },
+      {
+        "firma": "Big Data Polska",
+        "tytul": "Big Data Summit 2026",
+        "opis": "Konferencja w Warszawie.",
+        "data_raw": "{{D+10|iso}}",
+        "godzina_raw": "9:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "konferencja",
+        "tematyka": [
+          "Data"
+        ],
+        "link_zapisy": "https://bigdatasummit.example.pl/",
+        "link_zrodlo": "https://bigdatasummit.example.pl/"
+      }
+    ],
+    "HR": [
+      {
+        "firma": "HR Tech Polska",
+        "tytul": "Employer branding w IT – webinar",
+        "opis": "Webinar online.",
+        "data_raw": "{{D+6|iso}}",
+        "godzina_raw": "12:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [
+          "HR",
+          "IT"
+        ],
+        "link_zapisy": "https://crossweb.pl/event/employer-branding-it/",
+        "link_zrodlo": "https://crossweb.pl/event/employer-branding-it/"
+      },
+      {
+        "firma": "Agencja X",
+        "tytul": "Social media dla e-commerce — webinar",
+        "opis": "Webinar online o marketingu.",
+        "data_raw": "{{D+4|iso}}",
+        "godzina_raw": "17:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [],
+        "link_zapisy": "https://www.facebook.com/events/123456789/",
+        "link_zrodlo": "https://www.facebook.com/events/123456789/"
+      }
+    ],
+    "IT": [
+      {
+        "firma": "IT Polska",
+        "tytul": "Webinar: Architektura mikroserwisów",
+        "opis": "Data bez roku ze strony archiwalnej.",
+        "data_raw": "12 listopada",
+        "godzina_raw": "10:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [
+          "IT"
+        ],
+        "link_zapisy": "https://it-polska.example.pl/webinar-mikroserwisy",
+        "link_zrodlo": "https://it-polska.example.pl/webinar-mikroserwisy"
+      }
+    ],
+    "Cybersecurity": "ERROR"
+  },
+  "linkedin": {
+    "AI": [
+      {
+        "firma": "AI Poland Community",
+        "tytul": "GenAI w praktyce — LinkedIn Live",
+        "opis": "Webinar na LinkedIn Live o wdrożeniach GenAI.",
+        "data_raw": "{{D+8|iso}}",
+        "godzina_raw": "12:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [
+          "AI"
+        ],
+        "link_zapisy": "https://www.linkedin.com/events/genai-w-praktyce-7123456789/",
+        "link_zrodlo": "https://www.linkedin.com/events/genai-w-praktyce-7123456789/"
+      }
+    ],
+    "Cloud": [
+      {
+        "firma": "Cloud Native Polska",
+        "tytul": "FinOps w chmurze — LinkedIn Live",
+        "opis": "Optymalizacja kosztów chmury.",
+        "data_raw": "{{D+12|iso}}",
+        "godzina_raw": "11:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "format": "webinar",
+        "tematyka": [
+          "Cloud"
+        ],
+        "link_zapisy": "https://www.linkedin.com/events/finops-w-chmurze-7123450000/",
+        "link_zrodlo": "https://www.linkedin.com/events/finops-w-chmurze-7123450000/"
+      }
+    ]
+  }
 }

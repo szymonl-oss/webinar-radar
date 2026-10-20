@@ -1,5 +1,5 @@
-"""Szukanie webinarów w całym internecie (także publiczne LinkedIn Events, Facebook Events, Meetup, Eventbrite,
-Crossweb, ClickMeeting i strony organizatorów) przez wyszukiwarkę Claude.
+"""Szukanie webinarów w całym internecie (strony organizatorów, Crossweb, Eventbrite, ClickMeeting, Meetup) oraz
+osobno na LinkedIn (publiczne LinkedIn Events / LinkedIn Live) przez wyszukiwarkę Claude.
 
 Wyszukiwarka zwraca od razu GOTOWE wydarzenia (tytuł, termin, organizator, prelegenci, link) — nie pobieramy
 tych stron sami, więc wynik nie zależy od tego, czy strona wpuszcza boty, ani od JavaScriptu.
@@ -26,39 +26,63 @@ from web_search import WebSearchError, extract_json, run_web_search
 
 log = logging.getLogger("webinar_radar.web_discovery")
 
-DISCOVERY_SYSTEM = """\
-Jesteś researcherem działu New Business firmy IT. Szukasz w internecie NADCHODZĄCYCH wydarzeń z branży IT:
-webinarów, konferencji, meetupów, eventów online i w Polsce — dla podanej niszy.
-
-Jak szukać (użyj kilku różnych zapytań, po polsku i po angielsku):
-- ogólnie, np. „webinar <nisza> <miesiąc> <rok>”, „konferencja <nisza> <rok> Polska”,
-- w serwisach z wydarzeniami, np. „site:linkedin.com/events <nisza>”, „site:crossweb.pl <nisza>”,
-  „site:eventbrite.pl <nisza>”, „site:meetup.com <nisza> Warszawa”, „site:clickmeeting.com <nisza>”,
-- na stronach organizatorów, dostawców technologii, izb i stowarzyszeń branżowych.
-
+_COMMON_RULES = """\
 Zasady:
-- Tylko wydarzenia z terminem w podanym okresie (nie nagrania, nie artykuły, nie oferty pracy).
+- Tylko wydarzenia, które DOPIERO SIĘ ODBĘDĄ — w podanym okresie. Pomiń nagrania, on-demand, archiwum,
+  relacje z minionych wydarzeń, artykuły i oferty pracy. Sprawdź rok: wydarzenia z poprzednich lat pomiń.
+- data_raw: termin w formacie RRRR-MM-DD, wyłącznie gdy w źródle jest pełna data z rokiem; bez daty z rokiem
+  — pomiń wydarzenie. godzina_raw / strefa_raw jak w źródle (np. „10:00”, „CET”).
 - Każde wydarzenie osobno, z danymi z wyników wyszukiwania. Nie wymyślaj — brak danych = null / pusta lista.
-- data_raw, godzina_raw, strefa_raw: dokładnie jak w źródle (np. „12 listopada 2026”, „10:00”, „CET”).
-- link_zapisy: strona wydarzenia lub rejestracji (może być LinkedIn Events / Facebook / Meetup);
-  link_zrodlo: strona, na której znalazłeś informację.
+- link_zapisy: strona wydarzenia lub rejestracji; link_zrodlo: strona, na której znalazłeś informację.
 - tematyka: nazwy nisz z listy poniżej, które pasują (dla wydarzeń technologicznych dodaj też temat technologii).
-- rola_firmy: rola organizatora („organizator”).
+- format: „webinar” (online na żywo: webinar, webcast, LinkedIn Live, transmisja z rejestracją), „konferencja”,
+  „warsztat”, „meetup”, „szkolenie” albo „inne”. rola_firmy: „organizator”.
 
 Odpowiedz na końcu WYŁĄCZNIE listą JSON (bez komentarza przed i po):
-[{"firma": "organizator", "tytul": "...", "opis": "1–2 zdania", "data_raw": "...", "godzina_raw": "...",
-  "strefa_raw": null, "prowadzacy": ["Imię Nazwisko (Firma)"], "rola_firmy": "organizator",
+[{"firma": "organizator", "tytul": "...", "opis": "1–2 zdania", "data_raw": "RRRR-MM-DD", "godzina_raw": "...",
+  "strefa_raw": null, "prowadzacy": ["Imię Nazwisko (Firma)"], "rola_firmy": "organizator", "format": "webinar",
   "tematyka": ["..."], "link_zapisy": "https://...", "link_zrodlo": "https://..."}]
 """
+
+_WEBINARS_ONLY = """\
+Szukasz WYŁĄCZNIE WEBINARÓW (online, na żywo, z rejestracją: webinar, webcast, LinkedIn Live, transmisja online).
+NIE zwracaj konferencji, warsztatów, szkoleń, kursów, targów ani meetupów stacjonarnych.
+"""
+_ALL_EVENTS = """\
+Szukasz webinarów, a także konferencji, meetupów i innych wydarzeń online lub w Polsce.
+"""
+
+DISCOVERY_SYSTEM = """\
+Jesteś researcherem działu New Business firmy IT. Szukasz w internecie NADCHODZĄCYCH wydarzeń z branży IT
+dla podanej niszy.
+{scope}
+Jak szukać (kilka różnych zapytań, po polsku i po angielsku, z bieżącym rokiem i miesiącem):
+- „webinar <nisza> <miesiąc> <rok>”, „<nisza> webinar <rok> rejestracja”, „bezpłatny webinar <nisza>”,
+- w serwisach z wydarzeniami: „site:crossweb.pl <nisza>”, „site:eventbrite.pl <nisza> online”,
+  „site:clickmeeting.com <nisza>”, „site:meetup.com <nisza> online”,
+- na stronach dostawców technologii, firm doradczych, izb i stowarzyszeń branżowych.
+
+""" + _COMMON_RULES
+
+LINKEDIN_SYSTEM = """\
+Jesteś researcherem działu New Business firmy IT. Szukasz na LinkedInie (publiczne LinkedIn Events i zapowiedzi
+LinkedIn Live) NADCHODZĄCYCH wydarzeń z branży IT dla podanej niszy.
+{scope}
+Jak szukać: kilka zapytań po polsku i po angielsku, np. „<nisza> webinar <miesiąc> <rok>”, „<nisza> LinkedIn Live”,
+„<nisza> event online <rok>”. Linkiem do zapisów jest adres wydarzenia na LinkedIn (linkedin.com/events/…).
+
+""" + _COMMON_RULES
+
 
 _FIELDS = list(ExtractedEvent.model_fields)
 
 
 @dataclass
 class DiscoveryResult:
-    events: list[tuple[str, ExtractedEvent]] = field(default_factory=list)  # (nazwa niszy, wydarzenie)
+    events: list[tuple[str, str, ExtractedEvent]] = field(default_factory=list)  # (źródło, nisza, wydarzenie)
     errors: list[str] = field(default_factory=list)
     searched: int = 0
+    found_by_source: dict[str, int] = field(default_factory=dict)
 
 
 def _prompt(niche: dict[str, Any], all_niches: list[dict[str, Any]], today: date) -> str:
@@ -70,7 +94,8 @@ def _prompt(niche: dict[str, Any], all_niches: list[dict[str, Any]], today: date
     if niche.get("typ") == config.NICHE_INDUSTRY:
         lines.append("To branża klientów — szukaj wydarzeń o technologii, IT, cyfryzacji, AI, danych, chmurze "
                      "i cyberbezpieczeństwie w tej branży.")
-    lines.append(f"Okres: od {today.isoformat()} do {until.isoformat()}. Rynek: Polska lub online (PL/EN).")
+    lines.append(f"Dzisiaj jest {today.isoformat()}. Okres: od {today.isoformat()} do {until.isoformat()}. "
+                 "Rynek: Polska lub online (PL/EN).")
     lines.append(f"Podaj do {config.WEB_SEARCH_MAX_EVENTS_PER_NICHE} wydarzeń.")
     lines.append("Lista nisz do pola tematyka:\n" + niche_hints(all_niches, per_niche=3))
     return "\n".join(lines)
@@ -121,6 +146,8 @@ def parse_events(text: str) -> list[ExtractedEvent]:
         item["tematyka"] = [str(t) for t in item.get("tematyka") or [] if t]
         if item.get("rola_firmy") not in config.ROLES:
             item["rola_firmy"] = None
+        if item.get("format") not in config.EVENT_FORMATS:
+            item["format"] = None
         for key in ("link_zapisy", "link_zrodlo"):
             if item.get(key) and not canonical_url(str(item[key])):
                 item[key] = None
@@ -134,21 +161,30 @@ def parse_events(text: str) -> list[ExtractedEvent]:
 Searcher = Callable[[dict[str, Any], list[dict[str, Any]], UsageTracker], list[ExtractedEvent]]
 
 
-def claude_searcher(client: Any = None) -> Searcher:
-    """Wyszukiwanie przez Claude + web search (koszt doliczany do trackera przebiegu)."""
+def claude_searcher(client: Any = None, only_webinars: bool = True, linkedin: bool = False) -> Searcher:
+    """Wyszukiwanie przez Claude + web search (koszt doliczany do trackera przebiegu).
+
+    `linkedin=True` — osobne zapytania ograniczone do linkedin.com (LinkedIn Events / LinkedIn Live);
+    LinkedIna nie pobieramy ani nie scrapujemy, korzystamy z wyników wyszukiwania.
+    """
+    scope = _WEBINARS_ONLY if only_webinars else _ALL_EVENTS
+    system = (LINKEDIN_SYSTEM if linkedin else DISCOVERY_SYSTEM).replace("{scope}", scope)
+    max_searches = config.LINKEDIN_MAX_SEARCHES if linkedin else config.WEB_SEARCH_MAX_SEARCHES
+    domains = ["linkedin.com"] if linkedin else None
 
     def search(niche: dict[str, Any], all_niches: list[dict[str, Any]], tracker: UsageTracker) -> list[ExtractedEvent]:
-        text = run_web_search(DISCOVERY_SYSTEM, _prompt(niche, all_niches, now_warsaw().date()), tracker,
-                              client=client, max_searches=config.WEB_SEARCH_MAX_SEARCHES)
+        text = run_web_search(system, _prompt(niche, all_niches, now_warsaw().date()), tracker, client=client,
+                              max_searches=max_searches, allowed_domains=domains)
         return parse_events(text)
 
     return search
 
 
-def fixture_searcher(fixtures_dir: Path = config.FIXTURES_DIR) -> Searcher:
-    """`--dry-run`: wydarzenia z tests/fixtures/web_search.json (bez internetu i kosztów)."""
+def fixture_searcher(fixtures_dir: Path = config.FIXTURES_DIR, section: str = "internet") -> Searcher:
+    """`--dry-run`: wydarzenia z tests/fixtures/web_search.json (sekcja internet/linkedin; bez kosztów)."""
     path = Path(fixtures_dir) / "web_search.json"
     data: dict[str, Any] = json.loads(render_fixture(path.read_text(encoding="utf-8"))) if path.exists() else {}
+    data = data.get(section, {})
 
     def search(niche: dict[str, Any], all_niches: list[dict[str, Any]], tracker: UsageTracker) -> list[ExtractedEvent]:
         tracker.reserve()
@@ -162,12 +198,14 @@ def fixture_searcher(fixtures_dir: Path = config.FIXTURES_DIR) -> Searcher:
 
 
 def discover_events(niches: list[dict[str, Any]], all_niches: list[dict[str, Any]], tracker: UsageTracker,
-                    searcher: Searcher, on_progress: Callable[[int, int, str], None] | None = None) -> DiscoveryResult:
-    """Wydarzenia z internetu dla podanych nisz (wspólny limit na przebieg)."""
+                    searchers: dict[str, Searcher],
+                    on_progress: Callable[[int, int, str], None] | None = None) -> DiscoveryResult:
+    """Wydarzenia dla podanych nisz z każdego wyszukiwania (np. {"Internet": …, "LinkedIn": …}); wspólny limit."""
     result = DiscoveryResult()
-    for i, niche in enumerate(niches):
+    steps = [(label, searcher, niche) for niche in niches for label, searcher in searchers.items()]
+    for i, (label, searcher, niche) in enumerate(steps):
         if on_progress:
-            on_progress(i, len(niches), niche["nazwa"])
+            on_progress(i, len(steps), f"{label}: {niche['nazwa']}")
         if len(result.events) >= config.WEB_SEARCH_MAX_EVENTS_PER_RUN:
             break
         try:
@@ -176,11 +214,12 @@ def discover_events(niches: list[dict[str, Any]], all_niches: list[dict[str, Any
             result.errors.append(f"Wyszukiwarka: {exc}")
             break
         except WebSearchError as exc:
-            result.errors.append(f"Wyszukiwarka (nisza {niche['nazwa']}): {exc}")
-            log.warning("Wyszukiwanie dla niszy %s nie powiodło się: %s", niche["nazwa"], exc)
+            result.errors.append(f"{label} (nisza {niche['nazwa']}): {exc}")
+            log.warning("%s — wyszukiwanie dla niszy %s nie powiodło się: %s", label, niche["nazwa"], exc)
             continue
         result.searched += 1
         room = config.WEB_SEARCH_MAX_EVENTS_PER_RUN - len(result.events)
-        result.events.extend((niche["nazwa"], ev) for ev in found[:room])
-        log.info("Internet (%s): %d wydarzeń", niche["nazwa"], len(found))
+        result.events.extend((label, niche["nazwa"], ev) for ev in found[:room])
+        result.found_by_source[label] = result.found_by_source.get(label, 0) + len(found[:room])
+        log.info("%s (%s): %d wydarzeń", label, niche["nazwa"], len(found))
     return result

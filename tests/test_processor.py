@@ -33,7 +33,8 @@ AGG_SRC = Source(key="agregator:Crossweb", nazwa="Crossweb", url="https://crossw
 def ev(**kw):
     base = dict(firma="ACME", tytul="Webinar: AI w bankowości", opis="Opis", data_raw="12 listopada 2026",
                 godzina_raw="10:00", strefa_raw=None, prowadzacy=["Jan Kowalski"], rola_firmy="organizator",
-                tematyka=["AI"], link_zapisy="https://acme.pl/zapisy/ai?utm_source=x", link_zrodlo=None)
+                tematyka=["AI"], link_zapisy="https://acme.pl/zapisy/ai?utm_source=x", link_zrodlo=None,
+                format="webinar")
     base.update(kw)
     return ExtractedEvent(**base)
 
@@ -193,6 +194,49 @@ def test_inactive_niche_is_tagged_but_not_relevant(db):
     assert e["tematyka"] == ["HR"] and e["trafne"] == 0
 
 
+# --- tylko nadchodzące webinary ------------------------------------------------------------------
+
+
+def test_only_webinars_filter(db):
+    llm = StubLLM([ev(tytul="Konferencja AI 2026", format="konferencja", link_zapisy="https://x.pl/k"),
+                   ev(tytul="Warsztaty chmurowe", format="warsztat", link_zapisy="https://x.pl/w"),
+                   ev(tytul="AI webinar", format=None, link_zapisy="https://x.pl/a"),
+                   ev(tytul="Spotkanie AI", format="inne", opis="Na miejscu.", link_zapisy="https://x.pl/s")])
+    p = make_proc(db, llm)
+    p.process_pages([page(src=AGG_SRC)])
+    assert [e["tytul"] for e in db.list_events()] == ["AI webinar"] and p.stats.skipped_format == 3
+    db.set_setting(config.SETTING_ONLY_WEBINARS, False)
+    make_proc(db, llm).process_pages([page(src=AGG_SRC, h="h2")])
+    assert len(db.list_events()) == 4
+
+
+def test_past_and_yearless_new_events_skipped(db):
+    llm = StubLLM([ev(tytul="Stary webinar", data_raw="12 maja 2016", link_zapisy="https://x.pl/1"),
+                   ev(tytul="Bez roku", data_raw="12 listopada", link_zapisy="https://x.pl/2"),
+                   ev(tytul="Wczoraj", data_raw="19.10.2026", link_zapisy="https://x.pl/3"),
+                   ev(tytul="Jutro", data_raw="21.10.2026", link_zapisy="https://x.pl/4")])
+    p = make_proc(db, llm)
+    p.process_pages([page(src=AGG_SRC)])
+    assert [e["tytul"] for e in db.list_events()] == ["Jutro"]
+    assert p.stats.skipped_past == 2 and p.stats.skipped_undated == 1
+
+
+def test_yearless_date_allowed_on_client_pages_and_existing_past_kept(db):
+    make_proc(db, StubLLM([ev(data_raw="12 listopada")])).process_pages([page()])
+    e = db.list_events()[0]
+    assert e["data_start"].startswith("2026-11-12")  # strona firmy: rok dopowiedziany
+    later = Processor(db, StubLLM([ev(data_raw="12 listopada")]), UsageTracker(), None,
+                      now=datetime(2026, 12, 1, 9, tzinfo=WARSAW))
+    later.process_pages([page(h="h2")])
+    assert len(db.list_events()) == 1  # istniejące, już minione — zostaje w bazie
+
+
+def test_clear_events(db):
+    make_proc(db, StubLLM([ev()])).process_pages([page()])
+    assert db.clear_events() == 1 and db.list_events() == [] and db.get_page_hash(CLIENT_SRC.key) is None
+    assert db.list_clients() and db.list_niches()
+
+
 def test_chunk_text_limits():
     text = "\n".join("x" * 100 for _ in range(50))
     chunks = chunk_text(text, max_chars=1000, max_chunks=3)
@@ -228,7 +272,8 @@ def test_unchanged_page_skips_model(db):
 def test_jsonld_page_skips_model(db):
     llm = StubLLM([ev()])
     raw = {"tytul": "Cloud FinOps", "opis": "chmura", "data_raw": "2026-11-12T10:00:00+01:00", "prowadzacy": [],
-           "organizator": None, "link_zapisy": "https://acme.pl/e/1", "link_zrodlo": "https://acme.pl/e/1"}
+           "organizator": None, "link_zapisy": "https://acme.pl/e/1", "link_zrodlo": "https://acme.pl/e/1",
+           "online": True}
     make_proc(db, llm).process_pages([page(jsonld=[raw])])
     e = db.list_events()[0]
     assert llm.extract_calls == 0 and e["firma"] == "ACME" and e["tematyka"] == ["Cloud"]

@@ -120,14 +120,21 @@ def test_dry_run_end_to_end_and_hash_skip(db_path):
     assert all(e["ocena_nb"] for e in events if e["trafne"])
     failed = db.failed_sources_last_run()
     assert [f["zrodlo"] for f in failed] == ["Wyszukiwarka internetowa"] and "Cybersecurity" in failed[0]["komunikat"]
-    assert "Internet: 8 nisz przeszukanych" in first["komunikat"]  # 9 aktywnych nisz, 1 z błędem
+    # 9 aktywnych nisz × (internet + LinkedIn) = 18 wyszukiwań, 1 z błędem
+    assert "Internet: 17 wyszukiwań" in first["komunikat"] and "LinkedIn: 2" in first["komunikat"]
+    assert "minione 1, nie-webinary" in first["komunikat"] and "bez daty z rokiem 1" in first["komunikat"]
     by_title = {e["tytul"]: e for e in events}
-    # wydarzenia z internetu zapisane wprost z wyników wyszukiwania (bez pobierania stron)
-    assert by_title["GenAI w praktyce — webinar dla zespołów IT"]["link_zapisy"].startswith("https://www.linkedin.com/")
-    assert by_title["PyData Warsaw: LLM w produkcji"]["klient_prelegentem"] == 1
+    # wydarzenia z internetu i LinkedIna zapisane wprost z wyników wyszukiwania (bez pobierania stron)
+    assert by_title["GenAI w praktyce — LinkedIn Live"]["link_zapisy"].startswith("https://www.linkedin.com/events/")
+    assert "LinkedIn (AI)" not in by_title["GenAI w praktyce — LinkedIn Live"]["zrodla"]  # źródło = adres, nie etykieta
+    assert by_title["PyData Online: LLM w produkcji — webinar"]["klient_prelegentem"] == 1
     assert by_title["Chmura w bankowości 2026 — webinar"]["trafne"] == 1
-    assert by_title["Kredyty hipoteczne 2027 — prognozy"]["trafne"] == 0
-    assert "DevOps Days Kraków" not in by_title  # minione — pominięte
+    assert by_title["Kredyty hipoteczne 2027 — webinar"]["trafne"] == 0
+    # tylko nadchodzące webinary: bez archiwum 2016, bez daty bez roku, bez konferencji/warsztatów
+    for skipped in ("Bankowość mobilna — webinar archiwalny", "Webinar: Architektura mikroserwisów",
+                    "Big Data Summit 2026", "AI Tour Warszawa: Copilot w przedsiębiorstwie",
+                    "Azure Cost Optimization Workshop", "Warsztaty ceramiki dla początkujących"):
+        assert skipped not in by_title
     statuses = db.source_statuses(first["id"])
     assert not any(s["zrodlo"] in ("Meetup (nisza: AI)", "Crossweb") for s in statuses)  # wyłączone agregatory
     db.close()
@@ -136,8 +143,8 @@ def test_dry_run_end_to_end_and_hash_skip(db_path):
     db = Database(db_path)
     second = db.latest_run()
     active_niches = len(db.list_niches(active_only=True))
-    # niezmienione strony → zero wywołań ekstrakcji/oceny; zostaje tylko wyszukiwanie (1 na aktywną niszę)
-    assert second["api_calls"] == active_niches and second["nowe"] == 0
+    # niezmienione strony → zero wywołań ekstrakcji/oceny; zostaje tylko wyszukiwanie (internet + LinkedIn na niszę)
+    assert second["api_calls"] == 2 * active_niches and second["nowe"] == 0
     assert len(db.list_events()) == len(events)
     db.close()
 
@@ -145,6 +152,7 @@ def test_dry_run_end_to_end_and_hash_skip(db_path):
 def test_new_client_from_settings_is_scanned(db_path):
     db = Database(db_path)
     db.add_client("PyData Warsaw", "IT", ["https://www.meetup.com/find/?keywords=pydata"])
+    db.set_setting(config.SETTING_ONLY_WEBINARS, False)  # strona fixture'a to meetup stacjonarny
     db.close()
     assert run_agent.main(["--dry-run", "--db", str(db_path), "--company", "pydata warsaw"]) == 0
     db = Database(db_path)
@@ -176,8 +184,8 @@ def test_niche_run_searches_internet_for_that_niche_only(db_path):
     names = [s["zrodlo"] for s in db.source_statuses(run["id"])]
     titles = {e["tytul"] for e in db.list_events()}
     db.close()
-    assert names == ["Eventbrite (nisza: AI)"] and "Internet: 1 nisz przeszukanych, 2 wydarzeń" in run["komunikat"]
-    assert "GenAI w praktyce — webinar dla zespołów IT" in titles and "Chmura w bankowości 2026 — webinar" not in titles
+    assert names == ["Eventbrite (nisza: AI)"] and "(Internet: 1, LinkedIn: 1)" in run["komunikat"]
+    assert "GenAI w praktyce — LinkedIn Live" in titles and "Chmura w bankowości 2026 — webinar" not in titles
 
 
 def test_web_search_can_be_disabled(db_path):
@@ -189,6 +197,18 @@ def test_web_search_can_be_disabled(db_path):
     run = db.latest_run()
     db.close()
     assert "Internet:" not in (run["komunikat"] or "")
+
+
+def test_linkedin_search_can_be_disabled(db_path):
+    db = Database(db_path)
+    db.set_setting(config.SETTING_LINKEDIN_SEARCH, False)
+    db.close()
+    assert run_agent.main(["--dry-run", "--db", str(db_path), "--niche", "AI"]) == 0
+    db = Database(db_path)
+    run = db.latest_run()
+    titles = {e["tytul"] for e in db.list_events()}
+    db.close()
+    assert "LinkedIn" not in run["komunikat"] and "GenAI w praktyce — LinkedIn Live" not in titles
 
 
 def test_retired_aggregators_disabled_in_existing_db(db_path):

@@ -202,6 +202,8 @@ SETTING_FREQUENCY = "czestotliwosc"
 SETTING_RUN_WEEKDAY = "dzien_tygodnia"
 SETTING_SEARCH_COMPANIES = "szukaj_firm_w_agregatorach"
 SETTING_WEB_SEARCH = "szukaj_w_internecie"
+SETTING_LINKEDIN_SEARCH = "szukaj_na_linkedin"
+SETTING_ONLY_WEBINARS = "tylko_webinary"
 
 DEFAULT_SETTINGS = {
     SETTING_MONTHLY_TARGET: MONTHLY_TARGET,
@@ -212,7 +214,13 @@ DEFAULT_SETTINGS = {
     SETTING_RUN_WEEKDAY: RUN_WEEKDAY,
     SETTING_SEARCH_COMPANIES: True,
     SETTING_WEB_SEARCH: True,
+    SETTING_LINKEDIN_SEARCH: True,
+    SETTING_ONLY_WEBINARS: True,
 }
+
+# Format wydarzenia (ustawiany przez model). Przy „Tylko webinary” zapisujemy wyłącznie FORMAT_WEBINAR.
+FORMAT_WEBINAR = "webinar"
+EVENT_FORMATS = [FORMAT_WEBINAR, "konferencja", "warsztat", "meetup", "szkolenie", "inne"]
 
 # --- Modele i limity kosztów ---------------------------------------------------------------
 
@@ -232,6 +240,7 @@ FINDER_MAX_SEARCHES = 3
 WEB_SEARCH_MAX_SEARCHES = 4
 WEB_SEARCH_MAX_EVENTS_PER_NICHE = 10
 WEB_SEARCH_MAX_EVENTS_PER_RUN = 120
+LINKEDIN_MAX_SEARCHES = 2  # osobne zapytania tylko w linkedin.com (LinkedIn Events / LinkedIn Live)
 WEB_SEARCH_HORIZON_DAYS = 60
 MAX_API_CALLS_PER_RUN = 150
 SCORE_BATCH_SIZE = 10

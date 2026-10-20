@@ -82,7 +82,7 @@ def test_populated_dashboard(app, db_path):
     db.close()
     assert f"Trafne webinary w tym miesiącu: {count} / 10" in text
     assert "Wyszukiwarka internetowa" in text  # błąd źródła widoczny w nagłówku
-    assert "PyData Warsaw: LLM w produkcji" in text  # wydarzenie z wyników wyszukiwania internetowego
+    assert "PyData Online: LLM w produkcji" in text  # wydarzenie z wyników wyszukiwania internetowego
     assert "GenAI w praktyce" in text  # za 8 dni (LinkedIn) — widoczne w „Wszystkie nadchodzące”
     assert "ERP w chmurze" in text  # wydarzenie dzisiejsze
     assert "Social media dla e-commerce" not in text  # nietrafne ukryte domyślnie
@@ -93,7 +93,7 @@ def test_populated_dashboard(app, db_path):
     at.text_input(key="f_szukaj").input("pydata").run()
     assert not at.exception
     text = _all_text(at)
-    assert "PyData Warsaw: LLM w produkcji" in text and "ERP w chmurze" not in text
+    assert "PyData Online: LLM w produkcji" in text and "ERP w chmurze" not in text
 
     for key in ("f_firmy", "f_tematyka", "f_statusy"):
         assert at.multiselect(key=key) is not None
@@ -222,3 +222,32 @@ def test_save_niches_keeps_types(db_path, monkeypatch):
     db.close()
     assert types["AI"] == config.NICHE_INDUSTRY and types["Bankowość"] == config.NICHE_INDUSTRY
     assert types["Cloud"] == config.NICHE_TOPIC
+
+
+def test_past_events_hidden_by_default_and_cleanup(app, db_path):
+    db = Database(db_path)
+    db.insert_event({"dedup_key": "old", "firma": "X", "tytul": "Stary webinar 2016", "first_seen": "2026-10-01T09:00:00+02:00",
+                     "last_seen": "2026-10-01T09:00:00+02:00", "data_start": "2016-05-12T10:00:00+02:00", "trafne": 1,
+                     "klient_prelegentem": 1, "klient_nazwa": "Comarch", "tematyka": ["AI"]})
+    db.close()
+    at = app()
+    assert "Stary webinar 2016" not in _all_text(at)  # minione ukryte, także w „Udział klientów”
+    at.multiselect(key="f_statusy").select(config.STATUS_MINIONE).run()
+    assert "Stary webinar 2016" in _all_text(at)
+    at.checkbox(key="cleanup_confirm").check().run()
+    at.button(key="cleanup_run").click().run()
+    assert not at.exception
+    db = Database(db_path)
+    assert db.list_events() == [] and db.list_clients()
+    db.close()
+
+
+def test_new_toggles_saved(app, db_path):
+    at = app()
+    toggles = {t.label: t for t in at.toggle}
+    next(t for l, t in toggles.items() if l.startswith("Tylko webinary")).set_value(False)
+    next(t for l, t in toggles.items() if l.startswith("Szukaj też na LinkedIn")).set_value(False)
+    _submit(at, "💾 Zapisz ustawienia")
+    db = Database(db_path)
+    assert db.get_setting(config.SETTING_ONLY_WEBINARS) is False and db.get_setting(config.SETTING_LINKEDIN_SEARCH) is False
+    db.close()

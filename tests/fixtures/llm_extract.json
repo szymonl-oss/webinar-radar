@@ -1,56 +1,211 @@
 {
-  "comarch_home.html": {"wydarzenia": []},
-  "asseco_home.html": {"wydarzenia": []},
-  "comarch_wydarzenia.html": {"wydarzenia": [
-    {"firma": "Comarch", "tytul": "Webinar: ERP w chmurze — jak przyspieszyć zamknięcie miesiąca",
-     "opis": "Pokażemy, jak automatyzacja księgowości w chmurze skraca zamknięcie miesiąca o połowę.",
-     "data_raw": "{{D+0}}", "godzina_raw": "godz. 11:00", "strefa_raw": null,
-     "prowadzacy": ["Piotr Zieliński (Comarch)"], "rola_firmy": "organizator", "tematyka": ["Cloud", "IT"],
-     "link_zapisy": "https://www.comarch.pl/wydarzenia/erp-w-chmurze/", "link_zrodlo": null},
-    {"firma": "Comarch", "tytul": "Cyberbezpieczeństwo w sektorze MŚP – NIS2 w praktyce",
-     "opis": "Obowiązki wynikające z dyrektywy NIS2 i jak przygotować firmę.",
-     "data_raw": "{{D+5|dmy}}", "godzina_raw": "10:00", "strefa_raw": "CET",
-     "prowadzacy": ["Katarzyna Wójcik (Comarch)"], "rola_firmy": "organizator", "tematyka": ["Cybersecurity"],
-     "link_zapisy": "https://www.comarch.pl/wydarzenia/nis2/?utm_source=strona", "link_zrodlo": null},
-    {"firma": "Comarch", "tytul": "Comarch Data Day",
-     "opis": "Konferencja o analityce danych i AI w przemyśle. Termin wkrótce.",
-     "data_raw": "termin wkrótce", "godzina_raw": null, "strefa_raw": null,
-     "prowadzacy": [], "rola_firmy": "organizator", "tematyka": ["Data", "AI"],
-     "link_zapisy": "https://www.comarch.pl/wydarzenia/data-day/", "link_zrodlo": null}
-  ]},
-  "microsoft_events.html": {"wydarzenia": [
-    {"firma": "Microsoft", "tytul": "AI Tour Warszawa: Copilot w przedsiębiorstwie",
-     "opis": "Wdrożenia Copilota i agentów AI w dużych organizacjach.",
-     "data_raw": "{{D+3}}", "godzina_raw": "9:30", "strefa_raw": null,
-     "prowadzacy": ["Anna Nowak (Microsoft)", "Tomasz Lis (Asseco Poland)"], "rola_firmy": "organizator",
-     "tematyka": ["AI"], "link_zapisy": "https://msevents.microsoft.com/event?id=123&utm_source=web", "link_zrodlo": null},
-    {"firma": "Microsoft", "tytul": "Azure Cost Optimization Workshop",
-     "opis": "Warsztat FinOps dla zespołów chmurowych.",
-     "data_raw": "{{D+20|dmy}}", "godzina_raw": "4:00 PM", "strefa_raw": "UTC",
-     "prowadzacy": [], "rola_firmy": "organizator", "tematyka": ["Cloud"],
-     "link_zapisy": "https://msevents.microsoft.com/event?id=456", "link_zrodlo": null}
-  ]},
-  "crossweb.html": {"wydarzenia": [
-    {"firma": "Data Engineering Warsaw", "tytul": "Meetup Data Engineering Warsaw #42", "opis": "Meetup, Warszawa.",
-     "data_raw": "{{D+2|dmy}}", "godzina_raw": "18:00", "strefa_raw": null, "prowadzacy": [],
-     "rola_firmy": "organizator", "tematyka": ["Data"], "link_zapisy": "https://crossweb.pl/event/data-eng-42/", "link_zrodlo": "https://crossweb.pl/event/data-eng-42/"},
-    {"firma": "HR Tech Polska", "tytul": "Employer branding w IT – webinar", "opis": "Webinar online.",
-     "data_raw": "{{D+6|dmy}}", "godzina_raw": "12:00", "strefa_raw": null, "prowadzacy": [],
-     "rola_firmy": "organizator", "tematyka": ["HR", "IT"], "link_zapisy": "https://crossweb.pl/event/employer-branding-it/", "link_zrodlo": "https://crossweb.pl/event/employer-branding-it/"},
-    {"firma": "Agencja X", "tytul": "Social media dla e-commerce", "opis": "Webinar online o marketingu.",
-     "data_raw": "{{D+4|dmy}}", "godzina_raw": "17:00", "strefa_raw": null, "prowadzacy": [],
-     "rola_firmy": "organizator", "tematyka": [], "link_zapisy": "https://crossweb.pl/event/social-media-ecommerce/", "link_zrodlo": null},
-    {"firma": "Microsoft", "tytul": "AI Tour Warszawa: Copilot w przedsiębiorstwie", "opis": "Warszawa.",
-     "data_raw": "{{D+3|dmy}}", "godzina_raw": "9:30", "strefa_raw": null, "prowadzacy": [],
-     "rola_firmy": "organizator", "tematyka": ["AI"], "link_zapisy": "https://msevents.microsoft.com/event?id=123", "link_zrodlo": null},
-    {"firma": "DevOps Polska", "tytul": "DevOps Days Kraków", "opis": "Konferencja w Krakowie.",
-     "data_raw": "{{D-3|dmy}}", "godzina_raw": "9:00", "strefa_raw": null, "prowadzacy": [],
-     "rola_firmy": "organizator", "tematyka": ["IT"], "link_zapisy": "https://crossweb.pl/event/devops-days-krakow/", "link_zrodlo": null}
-  ]},
-  "meetup.html": {"wydarzenia": [
-    {"firma": "PyData Warsaw", "tytul": "PyData Warsaw: LLM w produkcji", "opis": "Meetup o wdrażaniu modeli językowych.",
-     "data_raw": "{{D+1|dmy}}", "godzina_raw": "18:30", "strefa_raw": "CEST",
-     "prowadzacy": ["Kamil Wiśniewski (Comarch)"], "rola_firmy": "organizator", "tematyka": ["AI", "Data"],
-     "link_zapisy": "https://www.meetup.com/pydata-warsaw/events/987/", "link_zrodlo": null}
-  ]}
+  "comarch_home.html": {
+    "wydarzenia": []
+  },
+  "asseco_home.html": {
+    "wydarzenia": []
+  },
+  "comarch_wydarzenia.html": {
+    "wydarzenia": [
+      {
+        "firma": "Comarch",
+        "tytul": "Webinar: ERP w chmurze — jak przyspieszyć zamknięcie miesiąca",
+        "opis": "Pokażemy, jak automatyzacja księgowości w chmurze skraca zamknięcie miesiąca o połowę.",
+        "data_raw": "{{D+0}}",
+        "godzina_raw": "godz. 11:00",
+        "strefa_raw": null,
+        "prowadzacy": [
+          "Piotr Zieliński (Comarch)"
+        ],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "Cloud",
+          "IT"
+        ],
+        "link_zapisy": "https://www.comarch.pl/wydarzenia/erp-w-chmurze/",
+        "link_zrodlo": null,
+        "format": "webinar"
+      },
+      {
+        "firma": "Comarch",
+        "tytul": "Webinar: Cyberbezpieczeństwo w sektorze MŚP – NIS2 w praktyce",
+        "opis": "Obowiązki wynikające z dyrektywy NIS2 i jak przygotować firmę.",
+        "data_raw": "{{D+5|dmy}}",
+        "godzina_raw": "10:00",
+        "strefa_raw": "CET",
+        "prowadzacy": [
+          "Katarzyna Wójcik (Comarch)"
+        ],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "Cybersecurity"
+        ],
+        "link_zapisy": "https://www.comarch.pl/wydarzenia/nis2/?utm_source=strona",
+        "link_zrodlo": null,
+        "format": "webinar"
+      },
+      {
+        "firma": "Comarch",
+        "tytul": "Webinar: Comarch Data Talks",
+        "opis": "Webinar o analityce danych i AI w przemyśle. Termin wkrótce.",
+        "data_raw": "termin wkrótce",
+        "godzina_raw": null,
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "Data",
+          "AI"
+        ],
+        "link_zapisy": "https://www.comarch.pl/wydarzenia/data-day/",
+        "link_zrodlo": null,
+        "format": "webinar"
+      }
+    ]
+  },
+  "microsoft_events.html": {
+    "wydarzenia": [
+      {
+        "firma": "Microsoft",
+        "tytul": "AI Tour Warszawa: Copilot w przedsiębiorstwie",
+        "opis": "Wdrożenia Copilota i agentów AI w dużych organizacjach.",
+        "data_raw": "{{D+3}}",
+        "godzina_raw": "9:30",
+        "strefa_raw": null,
+        "prowadzacy": [
+          "Anna Nowak (Microsoft)",
+          "Tomasz Lis (Asseco Poland)"
+        ],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "AI"
+        ],
+        "link_zapisy": "https://msevents.microsoft.com/event?id=123&utm_source=web",
+        "link_zrodlo": null,
+        "format": "konferencja"
+      },
+      {
+        "firma": "Microsoft",
+        "tytul": "Azure Cost Optimization Workshop",
+        "opis": "Warsztat FinOps dla zespołów chmurowych.",
+        "data_raw": "{{D+20|dmy}}",
+        "godzina_raw": "4:00 PM",
+        "strefa_raw": "UTC",
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "Cloud"
+        ],
+        "link_zapisy": "https://msevents.microsoft.com/event?id=456",
+        "link_zrodlo": null,
+        "format": "warsztat"
+      }
+    ]
+  },
+  "crossweb.html": {
+    "wydarzenia": [
+      {
+        "firma": "Data Engineering Warsaw",
+        "tytul": "Meetup Data Engineering Warsaw #42",
+        "opis": "Meetup, Warszawa.",
+        "data_raw": "{{D+2|dmy}}",
+        "godzina_raw": "18:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "Data"
+        ],
+        "link_zapisy": "https://crossweb.pl/event/data-eng-42/",
+        "link_zrodlo": "https://crossweb.pl/event/data-eng-42/",
+        "format": "meetup"
+      },
+      {
+        "firma": "HR Tech Polska",
+        "tytul": "Employer branding w IT – webinar",
+        "opis": "Webinar online.",
+        "data_raw": "{{D+6|dmy}}",
+        "godzina_raw": "12:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "HR",
+          "IT"
+        ],
+        "link_zapisy": "https://crossweb.pl/event/employer-branding-it/",
+        "link_zrodlo": "https://crossweb.pl/event/employer-branding-it/",
+        "format": "webinar"
+      },
+      {
+        "firma": "Agencja X",
+        "tytul": "Social media dla e-commerce",
+        "opis": "Webinar online o marketingu.",
+        "data_raw": "{{D+4|dmy}}",
+        "godzina_raw": "17:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "tematyka": [],
+        "link_zapisy": "https://crossweb.pl/event/social-media-ecommerce/",
+        "link_zrodlo": null,
+        "format": "meetup"
+      },
+      {
+        "firma": "Microsoft",
+        "tytul": "AI Tour Warszawa: Copilot w przedsiębiorstwie",
+        "opis": "Warszawa.",
+        "data_raw": "{{D+3|dmy}}",
+        "godzina_raw": "9:30",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "AI"
+        ],
+        "link_zapisy": "https://msevents.microsoft.com/event?id=123",
+        "link_zrodlo": null,
+        "format": "meetup"
+      },
+      {
+        "firma": "DevOps Polska",
+        "tytul": "DevOps Days Kraków",
+        "opis": "Konferencja w Krakowie.",
+        "data_raw": "{{D-3|dmy}}",
+        "godzina_raw": "9:00",
+        "strefa_raw": null,
+        "prowadzacy": [],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "IT"
+        ],
+        "link_zapisy": "https://crossweb.pl/event/devops-days-krakow/",
+        "link_zrodlo": null,
+        "format": "meetup"
+      }
+    ]
+  },
+  "meetup.html": {
+    "wydarzenia": [
+      {
+        "firma": "PyData Warsaw",
+        "tytul": "PyData Warsaw: LLM w produkcji",
+        "opis": "Meetup o wdrażaniu modeli językowych.",
+        "data_raw": "{{D+1|dmy}}",
+        "godzina_raw": "18:30",
+        "strefa_raw": "CEST",
+        "prowadzacy": [
+          "Kamil Wiśniewski (Comarch)"
+        ],
+        "rola_firmy": "organizator",
+        "tematyka": [
+          "AI",
+          "Data"
+        ],
+        "link_zapisy": "https://www.meetup.com/pydata-warsaw/events/987/",
+        "link_zrodlo": null,
+        "format": "meetup"
+      }
+    ]
+  }
 }

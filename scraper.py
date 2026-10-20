@@ -486,6 +486,15 @@ def _name(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _is_online(node: dict[str, Any]) -> bool:
+    """schema.org: eventAttendanceMode=Online albo location typu VirtualLocation."""
+    mode = str(node.get("eventAttendanceMode") or "")
+    loc = node.get("location")
+    locs = loc if isinstance(loc, list) else [loc]
+    virtual = any(isinstance(l, dict) and "Virtual" in str(l.get("@type")) for l in locs)
+    return "Online" in mode or virtual
+
+
 def extract_jsonld_events(html: str, page_url: str) -> list[dict[str, Any]]:
     """Wydarzenia `schema.org/*Event` z JSON-LD w formacie pól ekstrakcji (bez tematyki i firmy)."""
     tree = _parse_html(html)
@@ -515,5 +524,6 @@ def extract_jsonld_events(html: str, page_url: str) -> list[dict[str, Any]]:
                 "organizator": organizer,
                 "link_zapisy": urljoin(page_url, offer_url or url) if (offer_url or url) else None,
                 "link_zrodlo": urljoin(page_url, url) if url else page_url,
+                "online": _is_online(node),
             })
     return events

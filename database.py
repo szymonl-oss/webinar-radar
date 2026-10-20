@@ -580,6 +580,16 @@ class Database:
         ).fetchone()
         return int(row["n"])
 
+    def clear_events(self) -> int:
+        """Usuwa znalezione wydarzenia, historię zmian i hashe stron (firmy, nisze, ustawienia i przebiegi zostają).
+        Następny przebieg przetworzy wszystkie strony od nowa. Zwraca liczbę usuniętych wydarzeń."""
+        with self.tx() as c:
+            n = c.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+            c.execute("DELETE FROM event_changes")
+            c.execute("DELETE FROM events")
+            c.execute("DELETE FROM page_hashes")
+        return int(n)
+
     def is_empty(self) -> bool:
         return self.conn.execute("SELECT 1 FROM events LIMIT 1").fetchone() is None
 

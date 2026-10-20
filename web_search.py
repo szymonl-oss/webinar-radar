@@ -32,12 +32,15 @@ def make_client() -> Any:
 
 
 def run_web_search(system: str, prompt: str, tracker: UsageTracker, *, client: Any = None,
-                   max_searches: int = config.FINDER_MAX_SEARCHES) -> str:
+                   max_searches: int = config.FINDER_MAX_SEARCHES, allowed_domains: list[str] | None = None) -> str:
     """Wywołuje model z wyszukiwarką; obsługuje `pause_turn`. Tokeny i wyszukiwania dolicza do `tracker`.
 
     Zwraca tekst końcowej odpowiedzi. Rzuca WebSearchError (także BudgetExceeded z trackera przepuszcza dalej).
     """
     client = client or make_client()
+    tool: dict[str, Any] = {"type": "web_search_20260209", "name": "web_search", "max_uses": max_searches}
+    if allowed_domains:
+        tool["allowed_domains"] = allowed_domains  # np. tylko linkedin.com
     messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
     response: Any = None
     try:
@@ -48,7 +51,7 @@ def run_web_search(system: str, prompt: str, tracker: UsageTracker, *, client: A
                 max_tokens=config.MAX_TOKENS_FINDER,
                 system=system,
                 messages=messages,
-                tools=[{"type": "web_search_20260209", "name": "web_search", "max_uses": max_searches}],
+                tools=[tool],
                 output_config={"effort": config.EFFORT_FINDER},
             )
             usage = getattr(response, "usage", None)

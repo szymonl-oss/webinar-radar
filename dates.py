@@ -180,6 +180,14 @@ def parse_time(text: str | None) -> time | None:
     return time(hour, minute)
 
 
+_YEAR_RE = re.compile(r"(?<!\d)(19|20)\d{2}(?!\d)")
+
+
+def has_explicit_year(text: str | None) -> bool:
+    """Czy tekst daty zawiera rok (np. „12.11.2026”, „2026-11-12”, „12 listopada 2026”)."""
+    return bool(text and _YEAR_RE.search(text))
+
+
 def parse_date(text: str | None, reference: date) -> date | None:
     """Parsuje datę (PL/EN, różne formaty). Bez roku → rok najbliższy dacie referencyjnej.
 

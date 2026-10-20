@@ -168,7 +168,8 @@ def sidebar_filters(data: dict[str, Any]) -> dict[str, Any]:
         "tematyka": st.sidebar.multiselect("Tematyka", topics, key="f_tematyka", placeholder="Wszystkie"),
         "statusy": st.sidebar.multiselect("Status czasowy", config.TIME_STATUSES,
                                           format_func=lambda s: config.TIME_STATUS_LABELS[s], key="f_statusy",
-                                          placeholder="Wszystkie"),
+                                          placeholder="Wszystkie bez minionych",
+                                          help="Minione są domyślnie ukryte — wybierz „Minione”, żeby je zobaczyć."),
         "min_nb": st.sidebar.slider("Minimalna ocena NB", 0, 5,
                                     int(data["settings"].get(config.SETTING_MIN_NB) or 0), key="f_min_nb",
                                     help="0 = pokaż także nieocenione"),
@@ -179,7 +180,7 @@ def sidebar_filters(data: dict[str, Any]) -> dict[str, Any]:
     return f
 
 
-def apply_filters(events: list[dict[str, Any]], f: dict[str, Any]) -> list[dict[str, Any]]:
+def apply_filters(events: list[dict[str, Any]], f: dict[str, Any], include_past: bool = False) -> list[dict[str, Any]]:
     q = (f["szukaj"] or "").strip().lower()
     out = []
     for e in events:
@@ -191,6 +192,8 @@ def apply_filters(events: list[dict[str, Any]], f: dict[str, Any]) -> list[dict[
             continue
         if f["statusy"] and e["status"] not in f["statusy"]:
             continue
+        if not f["statusy"] and not include_past and e["status"] == config.STATUS_MINIONE:
+            continue  # minione domyślnie ukryte (widoczne po wybraniu „Minione” w filtrze)
         if f["min_nb"] and (e.get("ocena_nb") or 0) < f["min_nb"]:
             continue
         if q:
@@ -694,6 +697,12 @@ def settings_general(data: dict[str, Any]) -> None:
                                value=bool(s.get(config.SETTING_WEB_SEARCH, True)),
                                help="Dla każdej aktywnej niszy wyszukiwarka Claude zwraca nadchodzące wydarzenia "
                                     "(60 dni). Ok. $0.05–0.15 na niszę za przebieg.")
+        only_webinars = st.toggle("Tylko webinary (bez konferencji, warsztatów, szkoleń, meetupów stacjonarnych)",
+                                  value=bool(s.get(config.SETTING_ONLY_WEBINARS, True)))
+        linkedin = st.toggle("Szukaj też na LinkedIn (publiczne LinkedIn Events / LinkedIn Live)",
+                             value=bool(s.get(config.SETTING_LINKEDIN_SEARCH, True)),
+                             help="Osobne zapytania wyszukiwarki tylko w linkedin.com, ok. +$0.03–0.06 na niszę. "
+                                  "Radar nie loguje się do LinkedIna i go nie scrapuje — korzysta z wyników wyszukiwania.")
         search_companies = st.toggle("Szukaj firm w agregatorach po nazwie",
                                      value=bool(s.get(config.SETTING_SEARCH_COMPANIES, True)),
                                      help="Każda aktywna firma = dodatkowe zapytanie w Eventbrite/Meetup.")
@@ -706,6 +715,8 @@ def settings_general(data: dict[str, Any]) -> None:
                 db.set_setting(config.SETTING_AGGREGATORS, aggs)
                 db.set_setting(config.SETTING_SEARCH_COMPANIES, bool(search_companies))
                 db.set_setting(config.SETTING_WEB_SEARCH, bool(web_search))
+                db.set_setting(config.SETTING_ONLY_WEBINARS, bool(only_webinars))
+                db.set_setting(config.SETTING_LINKEDIN_SEARCH, bool(linkedin))
                 db.set_setting(config.SETTING_NOTIFICATIONS, bool(notify))
             finally:
                 db.close()
@@ -765,6 +776,21 @@ def settings_costs(data: dict[str, Any]) -> None:
                f"ocena {config.MODEL_SCORE}, wyszukiwarka internetowa i szukanie stron firm {config.MODEL_FINDER}.")
 
 
+def settings_cleanup(data: dict[str, Any]) -> None:
+    st.subheader("🧹 Wyczyść znalezione wydarzenia")
+    st.caption(f"Usuwa wszystkie znalezione wydarzenia ({len(data['events'])}) i historię zmian. Firmy, nisze, ustawienia "
+               "i koszty zostają. Przydatne po zmianie zasad szukania — kolejne „🔍 Szukaj teraz” zbierze wszystko od nowa.")
+    confirm = st.checkbox("Rozumiem, że wydarzenia zostaną usunięte", key="cleanup_confirm")
+    if st.button("🧹 Wyczyść wydarzenia", key="cleanup_run", disabled=not confirm):
+        db = open_db()
+        try:
+            n = db.clear_events()
+        finally:
+            db.close()
+        st.session_state.pop("cleanup_confirm", None)
+        refresh(f"Usunięto {n} wydarzeń. Kliknij „🔍 Szukaj teraz”, żeby wyszukać od nowa.")
+
+
 def tab_settings(data: dict[str, Any]) -> None:
     just_added_search()
     settings_clients(data)
@@ -776,6 +802,8 @@ def tab_settings(data: dict[str, Any]) -> None:
     settings_general(data)
     st.divider()
     settings_costs(data)
+    st.divider()
+    settings_cleanup(data)
 
 
 # --- Główny widok ------------------------------------------------------------------------------
@@ -832,7 +860,7 @@ def main() -> None:
         render_events([e for e in filtered if e["status"] == config.STATUS_BRAK_DATY],
                       "Brak zapowiedzi bez daty.")
     with tabs[7]:
-        tab_history(data, filtered)
+        tab_history(data, apply_filters(data["events"], f, include_past=True))
     with tabs[8]:
         tab_settings(data)
 

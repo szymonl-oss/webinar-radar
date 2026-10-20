@@ -103,18 +103,28 @@ Po dodaniu firmy albo niszy pojawia się przycisk **„🔍 Szukaj teraz: …”
 
 ### 🌐 Skąd radar bierze wydarzenia
 1. **Cały internet (domyślnie włączone)** — dla każdej aktywnej niszy wyszukiwarka Claude wykonuje kilka zapytań
-   (PL/EN), także w serwisach z wydarzeniami: **publiczne LinkedIn Events**, Facebook Events, Meetup, Eventbrite,
-   Crossweb, ClickMeeting i strony organizatorów. Zwraca od razu **gotowe wydarzenia** (tytuł, termin, organizator,
-   prelegenci, link) na najbliższe 60 dni — do 10 na niszę. Radar zapisuje je bez pobierania stron, więc wynik
-   nie zależy od tego, czy strona wpuszcza boty. LinkedIna/Facebooka **nie scrapujemy** — mamy dane z wyników
-   wyszukiwania i link do otwarcia. Minione wydarzenia są pomijane.
-2. **Strony Twoich firm** — pobierane przez scrapling (z respektowaniem `robots.txt`).
-3. **Agregator Eventbrite** — zapytania z nazwami nisz i firm (scrapling).
+   (PL/EN), m.in. w Crossweb, Eventbrite, ClickMeeting, Meetup i na stronach organizatorów, i zwraca od razu
+   **gotowe wydarzenia** (tytuł, termin, organizator, prelegenci, link) na najbliższe 60 dni.
+2. **LinkedIn (domyślnie włączone)** — osobne zapytania wyszukiwarki tylko w `linkedin.com`: publiczne
+   **LinkedIn Events** i zapowiedzi **LinkedIn Live**. Radar nie loguje się do LinkedIna i go nie scrapuje — bierze
+   dane z wyników wyszukiwania i link do wydarzenia. Widać tylko wydarzenia publiczne (zaindeksowane).
+3. **Strony Twoich firm** — pobierane przez scrapling (z respektowaniem `robots.txt`).
+4. **Agregator Eventbrite** — zapytania z nazwami nisz i firm (scrapling).
+
+**Tylko nadchodzące webinary** (domyślnie):
+- przełącznik **„Tylko webinary”** — zapisywane są wyłącznie webinary (online na żywo: webinar, webcast, LinkedIn
+  Live); konferencje, warsztaty, szkolenia i meetupy stacjonarne są pomijane,
+- nowe wydarzenia, które już się odbyły, nie są zapisywane; z internetu i agregatorów wymagana jest data **z rokiem**
+  (data bez roku zwykle pochodzi ze starej strony archiwalnej),
+- minione wydarzenia są w dashboardzie ukryte (wybierz „Minione” w filtrze „Status czasowy”, żeby je zobaczyć),
+- **🧹 Wyczyść wydarzenia** (na dole Ustawień) usuwa dotychczas znalezione wydarzenia — firmy, nisze i ustawienia
+  zostają; kolejne „🔍 Szukaj teraz” zbiera wszystko od nowa według aktualnych zasad.
 
 Crossweb i Meetup jako agregatory są domyślnie wyłączone (Crossweb odrzuca automaty, `robots.txt` Meetupu
 zabrania automatycznego wyszukiwania) — ich wydarzenia i tak przychodzą przez wyszukiwarkę internetową.
-W nagłówku dashboardu linia 🌐 pokazuje wynik ostatniego szukania, np. *„Internet: 9 nisz przeszukanych,
-54 wydarzeń znalezionych, 51 zapisanych”*.
+W nagłówku dashboardu linia 🌐 pokazuje wynik ostatniego szukania, np. *„Internet: 18 wyszukiwań,
+47 wydarzeń znalezionych (Internet: 35, LinkedIn: 12), 41 zapisanych”*, a „Szczegóły ostatniego przebiegu”
+— ile pominięto (minione, nie-webinary, bez daty z rokiem).
 
 Zmiany w firmach i niszach obowiązują od następnego szukania. Dane startowe (`config.py → COMPANIES`,
 `TOPICS`, `DEFAULT_NICHE_KEYWORDS`, `DEFAULT_INDUSTRY_NICHES`) są wczytywane tylko raz — potem źródłem prawdy jest baza.
@@ -218,7 +228,8 @@ Usunięcie harmonogramu nie usuwa bazy ani ustawień.
 ## 7. Koszty
 
 Przy szukaniu co tydzień: **ok. 2–4 USD miesięcznie** (cel ≤ 3–5 USD). Największa pozycja to wyszukiwanie
-w internecie: ok. $0.05–0.15 na aktywną niszę za przebieg (9 nisz × 4 tygodnie ≈ $2–5). Mniej nisz albo
+w internecie: ok. $0.05–0.15 na aktywną niszę za przebieg + ok. $0.03–0.06 za LinkedIn (9 nisz × 4 tygodnie ≈ $3–6).
+Mniej aktywnych nisz albo wyłączenie LinkedIna obniża koszt. Mniej nisz albo
 wyłączenie „Szukaj w całym internecie” obniża koszt; „🔎 Znajdź stronę” to kilka centów jednorazowo. Jak to osiągamy:
 
 - strona, której treść się nie zmieniła (hash oczyszczonego tekstu), **nie jest wysyłana do modelu**,

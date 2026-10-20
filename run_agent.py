@@ -213,8 +213,12 @@ def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None
         def web_progress(i: int, n: int, name: str) -> None:
             db.update_run_progress(run_id, f"Szukanie w internecie: {name} ({i + 1}/{n})", 0.02 + 0.28 * i / max(n, 1))
 
-        searcher = fixture_searcher() if dry_run else claude_searcher()
-        web_found = discover_events(web_niches, db.list_niches(), tracker, searcher, on_progress=web_progress)
+        only_webinars = bool(settings.get(config.SETTING_ONLY_WEBINARS, True))
+        searchers = {"Internet": fixture_searcher() if dry_run else claude_searcher(only_webinars=only_webinars)}
+        if settings.get(config.SETTING_LINKEDIN_SEARCH, True):
+            searchers["LinkedIn"] = (fixture_searcher(section="linkedin") if dry_run
+                                     else claude_searcher(only_webinars=only_webinars, linkedin=True))
+        web_found = discover_events(web_niches, db.list_niches(), tracker, searchers, on_progress=web_progress)
         web_errors = web_found.errors
         for err in web_errors:
             db.record_source_status(run_id, "Wyszukiwarka internetowa", None, False, komunikat=err)
@@ -240,8 +244,9 @@ def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None
     stats = proc.process_pages(pages, on_progress=process_progress)
     web_note = None
     if web_found is not None:
-        web_note = (f"Internet: {web_found.searched} nisz przeszukanych, {len(web_found.events)} wydarzeń znalezionych, "
-                    f"{web_saved} zapisanych (pominięte: już minione)"
+        by_src = ", ".join(f"{k}: {v}" for k, v in web_found.found_by_source.items())
+        web_note = (f"Internet: {web_found.searched} wyszukiwań, {len(web_found.events)} wydarzeń znalezionych"
+                    + (f" ({by_src})" if by_src else "") + f", {web_saved} zapisanych"
                     + (f", błędy wyszukiwarki: {len(web_errors)}" if web_errors else ""))
         log.info(web_note)
     db.update_run_progress(run_id, "Ocena New Business", 0.9)
@@ -317,7 +322,10 @@ def _run_locked(db: Database, args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     stats, tracker = result["stats"], result["tracker"]
-    notes = ([result["web_note"]] if result.get("web_note") else []) + result["failed_sources"] + stats.errors
+    skipped = (f"Pominięte nowe wydarzenia: minione {stats.skipped_past}, nie-webinary {stats.skipped_format}, "
+               f"bez daty z rokiem {stats.skipped_undated}")
+    notes = (([result["web_note"]] if result.get("web_note") else []) + [skipped] + result["failed_sources"]
+             + stats.errors)
     db.finish_run(
         run_id, result["status"], nowe=stats.nowe, zmienione=stats.zmienione, api_calls=tracker.calls,
         tokens_in=tracker.tokens_in, tokens_out=tracker.tokens_out, koszt_usd=round(tracker.cost, 6),
@@ -327,9 +335,11 @@ def _run_locked(db: Database, args: argparse.Namespace) -> int:
     month_count = db.monthly_relevant_count()
     log.info(
         "Podsumowanie #%d [%s]: nowe=%d (trafne=%d), zmienione=%d, trafne w tym miesiącu=%d/%d, "
-        "wywołania API=%d, koszt≈$%.4f, strony pominięte (bez zmian)=%d, niedostępne źródła=%d",
+        "wywołania API=%d, koszt≈$%.4f, strony pominięte (bez zmian)=%d, niedostępne źródła=%d, "
+        "pominięte wydarzenia: minione=%d, nie-webinary=%d, bez daty z rokiem=%d",
         run_id, result["status"], stats.nowe, stats.nowe_trafne, stats.zmienione, month_count, target,
         tracker.calls, tracker.cost, stats.pages_skipped_hash, len(result["failed_sources"]),
+        stats.skipped_past, stats.skipped_format, stats.skipped_undated,
     )
     if not args.dry_run and db.get_setting(config.SETTING_NOTIFICATIONS):
         send_notification("Webinar Radar",
