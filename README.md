@@ -17,8 +17,9 @@ scraper.py (scrapling) → processor.py (Claude Haiku → ekstrakcja, Claude Son
 
 ### Windows 10/11
 
-1. Zainstaluj **Python 3.11 lub nowszy** z <https://www.python.org/downloads/>.
-   W instalatorze zaznacz **„Add python.exe to PATH”**.
+1. **Python 3.11+** — jeśli go nie masz, `INSTALUJ.bat` sam zaproponuje instalację Pythona 3.13
+   (przez `winget`, bez uprawnień administratora). Jeśli instalujesz ręcznie z <https://www.python.org/downloads/>,
+   **uruchom pobrany instalator** i zaznacz **„Add python.exe to PATH”** (radar i tak znajdzie Pythona poza PATH).
 2. Pobierz projekt (zielony przycisk *Code → Download ZIP* na GitHubie i rozpakuj, np. do
    `C:\Users\<Ty>\webinar-radar`) albo `git clone`.
 3. **Dwuklik na `INSTALUJ.bat`** (albo w PowerShellu w tym katalogu: `py install.py`).
@@ -190,6 +191,9 @@ Wszystkie przebiegi (także z harmonogramu) logują się do **`logs/agent.log`**
 
 | Problem | Co zrobić |
 |---|---|
+| **INSTALUJ.bat: „Nie znaleziono Pythona”** | Odpowiedz **T** na pytanie o automatyczną instalację. Bez `winget`: uruchom instalator z python.org (nie tylko pobierz), potem ponownie `INSTALUJ.bat`. |
+| **INSTALUJ.bat: „Brak plików projektu”** | ZIP nie jest rozpakowany: prawy klik na `.zip` → *Wyodrębnij wszystkie* i uruchom `INSTALUJ.bat` z nowego folderu. |
+| **Instalacja kończy się błędem** | Pełny zapis jest w **`logs\install.log`** (bez klucza API) — tam szukaj przyczyny albo wklej go do zgłoszenia. |
 | **Komputer był uśpiony / wyłączony o 9:00** | Nic — przebieg nadrobi się po zalogowaniu/odblokowaniu (sekcja 6). Chcesz punktualnie? Zarejestruj z `-WakeToRun`. |
 | **Brak internetu** | Przebieg kończy się statusem „błąd” i zostanie ponowiony (co godzinę do 21:00, przy odblokowaniu). Częściowe awarie źródeł widać w nagłówku dashboardu. |
 | **Źródło niedostępne / HTTP 403** | Niektóre serwisy blokują automaty — źródło dostaje status błędu, reszta przebiegu działa. Sprawdź adres w przeglądarce; ewentualnie wyłącz agregator w Ustawieniach. |
@@ -225,7 +229,8 @@ scraper.py        scrapling Fetcher, robots.txt, opóźnienia, czyszczenie HTML,
 processor.py      Claude (structured outputs + Pydantic), dedup, zmiany, trafność, ocena NB
 run_agent.py      orkiestrator (--dry-run, --company, --if-needed, --force), blokada, logi
 dashboard.py      Streamlit
-install.py        jednorazowa instalacja
+install.py        jednorazowa instalacja (log: logs/install.log)
+INSTALUJ.bat      instalacja dwuklikiem (tools/instaluj.ps1: szuka/instaluje Pythona, uruchamia install.py)
 scheduler/        install_/uninstall_ windows.ps1 · macos.sh · linux.sh, status.py
 start_dashboard.bat / .sh
 tests/ + tests/fixtures/

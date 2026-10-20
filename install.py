@@ -16,9 +16,12 @@ import shutil
 import subprocess
 import sys
 import venv
+from datetime import datetime
 from pathlib import Path
+from typing import IO, Any
 
 ROOT = Path(__file__).resolve().parent
+LOG_PATH = ROOT / "logs" / "install.log"
 VENV = ROOT / ".venv"
 IS_WIN = os.name == "nt"
 VENV_PY = VENV / ("Scripts/python.exe" if IS_WIN else "bin/python")
@@ -32,15 +35,53 @@ def ask(question: str, default: bool, assume_yes: bool) -> bool:
     if assume_yes:
         return default
     suffix = " [T/n] " if default else " [t/N] "
-    answer = input(question + suffix).strip().lower()
+    try:
+        answer = input(question + suffix).strip().lower()
+    except EOFError:  # brak konsoli / zamknięte wejście → odpowiedź domyślna
+        print()
+        return default
     if not answer:
         return default
     return answer in ("t", "tak", "y", "yes")
 
 
-def run(cmd: list[str], **kw: object) -> int:
+class _Tee:
+    """Kopia wszystkiego, co widać w oknie, do logs/install.log (klucz API wpisywany jest przez getpass — nie trafia do logu)."""
+
+    def __init__(self, *streams: Any) -> None:
+        self.streams = [s for s in streams if s is not None]
+
+    def write(self, text: str) -> int:
+        for s in self.streams:
+            s.write(text)
+            s.flush()
+        return len(text)
+
+    def flush(self) -> None:
+        for s in self.streams:
+            s.flush()
+
+
+def start_log(path: Path = LOG_PATH) -> IO[str]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    log = open(path, "a", encoding="utf-8")
+    log.write(f"\n===== install.py {datetime.now().isoformat(timespec='seconds')} · Python {sys.version.split()[0]}"
+              f" · {sys.executable} =====\n")
+    sys.stdout = _Tee(sys.__stdout__, log)  # type: ignore[assignment]
+    sys.stderr = _Tee(sys.__stderr__, log)  # type: ignore[assignment]
+    return log
+
+
+def run(cmd: list[str]) -> int:
+    """Uruchamia polecenie, pokazując i logując jego wyjście linia po linii."""
     print("   $", " ".join(str(c) for c in cmd), flush=True)
-    return subprocess.call([str(c) for c in cmd], cwd=ROOT, **kw)  # type: ignore[arg-type]
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    proc = subprocess.Popen([str(c) for c in cmd], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, encoding="utf-8", errors="replace", env=env)
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+    return proc.wait()
 
 
 def ensure_python() -> None:
@@ -154,6 +195,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Instalacja Webinar Radar")
     parser.add_argument("--yes", action="store_true", help="odpowiedz domyślnie na wszystkie pytania")
     args = parser.parse_args()
+    start_log()
     ensure_python()
     create_venv()
     install_requirements()
