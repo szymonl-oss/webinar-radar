@@ -7,11 +7,14 @@ Same strony wydarzeń pobiera potem `scraper.py` (scrapling).
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any
 
 import config
 from costs import UsageTracker
+
+log = logging.getLogger("webinar_radar.web_search")
 
 MAX_CONTINUATIONS = 3  # wznowienia po stop_reason="pause_turn"
 
@@ -64,7 +67,11 @@ def run_web_search(system: str, prompt: str, tracker: UsageTracker, *, client: A
         raise WebSearchError("Nieprawidłowy klucz API" if name == "AuthenticationError" else f"{name}: {exc}") from exc
     if getattr(response, "stop_reason", None) == "refusal":
         raise WebSearchError("Model odmówił odpowiedzi")
-    return "\n".join(b.text for b in (getattr(response, "content", None) or []) if getattr(b, "type", None) == "text")
+    if getattr(response, "stop_reason", None) == "max_tokens":
+        log.warning("Odpowiedź wyszukiwarki ucięta (limit tokenów) — używam tego, co przyszło")
+    # Przy cytowaniach odpowiedź jest pocięta na wiele bloków tekstu — także w środku napisów JSON,
+    # więc sklejamy je bez separatora (to jeden ciągły tekst).
+    return "".join(b.text for b in (getattr(response, "content", None) or []) if getattr(b, "type", None) == "text")
 
 
 def extract_json(text: str, opening: str = "{") -> Any:
@@ -73,7 +80,12 @@ def extract_json(text: str, opening: str = "{") -> Any:
     start, end = text.find(opening), text.rfind(closing)
     if start < 0 or end <= start:
         raise WebSearchError("Model nie zwrócił JSON")
+    chunk = text[start : end + 1]
     try:
-        return json.loads(text[start : end + 1])
+        return json.loads(chunk)
+    except json.JSONDecodeError:
+        pass
+    try:
+        return json.loads(chunk, strict=False)  # dopuszcza znaki nowej linii w napisach
     except json.JSONDecodeError as exc:
         raise WebSearchError(f"Niepoprawny JSON: {exc}") from exc

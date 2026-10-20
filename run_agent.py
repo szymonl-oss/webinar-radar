@@ -227,9 +227,10 @@ def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None
         if found.blocked_domains:
             remembered = list(dict.fromkeys(found.blocked_domains + skip_domains))[: config.ROBOTS_BLOCKED_DOMAINS_MAX]
             db.set_setting(ROBOTS_BLOCKED_KEY, remembered)
-        web_note = (f"Internet: {len(found.sources)} stron do pobrania, {len(found.robots_skipped)} pominięto "
-                    f"(robots.txt zabrania botom)" + (f"; nowe zablokowane domeny: {', '.join(found.blocked_domains)}"
-                                                      if found.blocked_domains else ""))
+        web_note = (f"Internet: {len(web_niches)} nisz przeszukanych, {len(found.sources)} stron do pobrania, "
+                    f"{len(found.robots_skipped)} pominięto (robots.txt zabrania botom)"
+                    + (f", błędy wyszukiwarki: {len(web_errors)}" if web_errors else "")
+                    + (f"; nowe zablokowane domeny: {', '.join(found.blocked_domains)}" if found.blocked_domains else ""))
         log.info(web_note)
     if niche and not sources:
         raise ValueError(f"Brak źródeł dla niszy „{niche}” — włącz szukanie w internecie albo agregator Eventbrite")

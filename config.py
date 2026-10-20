@@ -223,7 +223,7 @@ MAX_TOKENS_SCORE = 8000
 # Szukanie podstrony wydarzeń firmy (jednorazowo przy dodawaniu firmy): Claude + wyszukiwarka internetowa.
 MODEL_FINDER = "claude-sonnet-5-5"
 EFFORT_FINDER = "low"
-MAX_TOKENS_FINDER = 4000
+MAX_TOKENS_FINDER = 16000  # z zapasem na myślenie modelu i kilka wyszukiwań
 FINDER_MAX_SEARCHES = 3
 # Szukanie webinarów w całym internecie (na każdą aktywną niszę w przebiegu): wyszukiwarka zwraca adresy
 # stron wydarzeń, a strony pobiera scrapling. Koszt ok. $0.05–0.10 na niszę za przebieg.

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -68,14 +69,25 @@ def _valid_url(url: Any) -> str | None:
     return url.strip()
 
 
+_URL_RE = re.compile(r"https?://[^\s\"'<>\)\]\}]+")
+
+
 def parse_urls(text: str) -> list[str]:
-    """Adresy z odpowiedzi modelu (lista JSON); niepoprawne i zablokowane domeny pomijane."""
-    data = extract_json(text, "[")
-    if not isinstance(data, list):
-        raise WebSearchError("Oczekiwano listy wydarzeń")
+    """Adresy z odpowiedzi modelu: lista JSON, a gdy JSON jest uszkodzony — wszystkie adresy z tekstu.
+    Niepoprawne i zablokowane domeny pomijane."""
+    try:
+        data = extract_json(text, "[")
+        if not isinstance(data, list):
+            raise WebSearchError("Oczekiwano listy wydarzeń")
+        candidates = [item.get("url") if isinstance(item, dict) else item for item in data]
+    except WebSearchError:
+        candidates = [u.rstrip(".,;:") for u in _URL_RE.findall(text)]
+        if not candidates:
+            raise
+        log.info("Odpowiedź bez poprawnego JSON — biorę %d adresów z tekstu", len(candidates))
     urls: list[str] = []
-    for item in data:
-        url = _valid_url(item.get("url") if isinstance(item, dict) else item)
+    for item in candidates:
+        url = _valid_url(item)
         if url and canonical_url(url) not in {canonical_url(u) for u in urls}:
             urls.append(url)
     return urls[: config.WEB_SEARCH_MAX_URLS_PER_NICHE]

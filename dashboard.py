@@ -384,6 +384,9 @@ def search_panel(data: dict[str, Any]) -> None:
                        f"**{run['status']}**, nowe {run['nowe']}, koszt ≈ ${run['koszt_usd']:.4f}")
             if run["status"] == config.RUN_RUNNING:
                 c3.caption("Przebieg bez postępu od ponad 2 godzin — prawdopodobnie został przerwany.")
+            web_line = next((l for l in (run.get("komunikat") or "").splitlines() if l.startswith("Internet:")), None)
+            if web_line:
+                c3.caption(f"🌐 {web_line}")
             if run.get("komunikat"):
                 with st.expander("Szczegóły ostatniego przebiegu / błędy"):
                     st.text(run["komunikat"])

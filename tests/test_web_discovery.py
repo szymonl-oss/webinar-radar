@@ -106,3 +106,31 @@ def test_skip_domains_go_into_prompt():
     client = FakeClient([_resp("[]")])
     claude_searcher(client, skip_domains=["zoom.us", "sap.com"])(BANK, UsageTracker())
     assert "Pomiń te domeny" in client.calls[0]["messages"][0]["content"] and "zoom.us" in client.calls[0]["messages"][0]["content"]
+
+
+def _blocks_resp(parts, stop="end_turn"):
+    content = [SimpleNamespace(type="server_tool_use")] + [SimpleNamespace(type="text", text=t) for t in parts]
+    return SimpleNamespace(content=content, stop_reason=stop,
+                           usage=SimpleNamespace(input_tokens=100, output_tokens=10,
+                                                 server_tool_use=SimpleNamespace(web_search_requests=1)))
+
+
+def test_json_split_by_citations_inside_strings():
+    # odpowiedź z cytowaniami przychodzi w kawałkach, także w środku tytułu
+    parts = ['Na podstawie wyszukiwania [1]: [{"url": "https://bank-it.pl/konf/", "tytul": "IT w ',
+             'bankowości 2026", "data": "2026-11-20"}, {"url": "https://ai.pl/w/", "tytul": "AI", "data": null}]']
+    urls = claude_searcher(FakeClient([_blocks_resp(parts)]))(BANK, UsageTracker())
+    assert urls == ["https://bank-it.pl/konf/", "https://ai.pl/w/"]
+
+
+def test_broken_json_falls_back_to_urls_in_text():
+    text = ('Znalazłem: [{"url": "https://a.pl/webinar-1/", "tytul": "A" ... '
+            'oraz https://b.pl/event?id=2. Także (https://www.linkedin.com/events/9)')
+    assert parse_urls(text) == ["https://a.pl/webinar-1/", "https://b.pl/event?id=2"]
+
+
+def test_truncated_response_still_yields_urls():
+    resp = _blocks_resp(['[{"url": "https://a.pl/x/", "tytul": "A"}, {"url": "https://b.pl/y/", "tyt'],
+                        stop="max_tokens")
+    urls = claude_searcher(FakeClient([resp]))(BANK, UsageTracker())
+    assert urls == ["https://a.pl/x/", "https://b.pl/y/"]
