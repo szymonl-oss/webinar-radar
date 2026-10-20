@@ -153,8 +153,9 @@ TRIGGER_SCHEDULE = "harmonogram"
 TRIGGER_MANUAL = "ręczny"
 TRIGGER_DRY_RUN = "dry-run"
 
-# Pola, których zmiana trafia do event_changes.
-TRACKED_FIELDS = ["data_start", "godzina_raw", "prowadzacy", "link_zapisy"]
+# Pola, których zmiana trafia do event_changes („data” i „godzina” liczone z data_start w Warsaw).
+TRACKED_FIELDS = ["data", "godzina", "prowadzacy", "link_zapisy"]
+FIELD_LABELS = {"data": "Data", "godzina": "Godzina", "prowadzacy": "Prowadzący", "link_zapisy": "Link do zapisów"}
 
 # --- Ustawienia w bazie (klucze tabeli `settings`) -----------------------------------------
 

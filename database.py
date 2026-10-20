@@ -16,6 +16,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     dedup_key TEXT NOT NULL UNIQUE,
+    title_key TEXT,
     firma TEXT,
     tytul TEXT NOT NULL,
     opis TEXT,
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_dedup ON events(dedup_key);
 CREATE INDEX IF NOT EXISTS idx_events_data_start ON events(data_start);
 CREATE INDEX IF NOT EXISTS idx_events_first_seen ON events(first_seen);
+CREATE INDEX IF NOT EXISTS idx_events_title_key ON events(title_key);
 
 CREATE TABLE IF NOT EXISTS event_changes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -345,6 +347,10 @@ class Database:
 
     def get_event_by_key(self, dedup_key: str) -> dict[str, Any] | None:
         row = self.conn.execute("SELECT * FROM events WHERE dedup_key=?", (dedup_key,)).fetchone()
+        return _decode_event(row) if row else None
+
+    def get_event_by_title_key(self, title_key: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM events WHERE title_key=? ORDER BY id LIMIT 1", (title_key,)).fetchone()
         return _decode_event(row) if row else None
 
     def get_event(self, event_id: int) -> dict[str, Any] | None:
