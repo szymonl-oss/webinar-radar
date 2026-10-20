@@ -117,6 +117,13 @@ def test_robots_missing_allows_and_discovery():
     assert all(r.ok and r.changed for r in results)
 
 
+def test_network_down_reported_as_connection_error():
+    s, fetch = _scraper({"https://acme.pl/robots.txt": FetchError("Could not resolve host"),
+                         "https://acme.pl/": FetchError("Could not resolve host")})
+    r = s.fetch_page(Source(key="k", nazwa="ACME", url="https://acme.pl/", kind="klient"))
+    assert not r.ok and r.error.startswith("Brak połączenia") and "robots" not in r.error.lower()
+
+
 def test_unchanged_page_flagged():
     s, _ = _scraper({"https://acme.pl/": PAGE})
     src = Source(key="k", nazwa="ACME", url="https://acme.pl/", kind="klient")

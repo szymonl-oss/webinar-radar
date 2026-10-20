@@ -1,0 +1,15 @@
+# Python 3.11+
+scrapling[fetchers]==0.5
+curl_cffi==0.16.3
+lxml==6.1.3
+cssselect==1.6.0
+Protego==0.7.0
+anthropic==1.15.0
+pydantic==2.14.1
+streamlit==1.66.0
+pandas==3.0.6
+python-dateutil==2.9.0.post0
+python-dotenv==1.2.4
+# Windows nie ma systemowej bazy stref czasowych — bez tego zoneinfo nie zna Europe/Warsaw
+tzdata==2026.5
+pytest==9.1.1

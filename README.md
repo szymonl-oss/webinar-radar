@@ -1,0 +1,248 @@
+# 📡 New Business Webinar Radar
+
+Lokalna aplikacja, która **codziennie o 9:00 sama** przegląda strony klientów docelowych i agregatory
+wydarzeń (Crossweb, Eventbrite, Meetup, Konferencje Bankowe), wyciąga webinary i konferencje,
+ocenia ich wartość dla działu New Business i pokazuje wszystko w dashboardzie Streamlit
+(zamiast codziennych e-maili). Cel domyślny: **10 trafnych webinarów miesięcznie** (zmienisz w Ustawieniach).
+
+```
+scraper.py (scrapling) → processor.py (Claude Haiku → ekstrakcja, Claude Sonnet → ocena NB) → SQLite → dashboard.py
+          ▲                                                                                       ▲
+          └──────────── run_agent.py --if-needed (Harmonogram zadań, 9:00 + nadrabianie) ─────────┘
+```
+
+---
+
+## 1. Instalacja krok po kroku
+
+### Windows 10/11
+
+1. Zainstaluj **Python 3.11 lub nowszy** z <https://www.python.org/downloads/>.
+   W instalatorze zaznacz **„Add python.exe to PATH”**.
+2. Pobierz projekt (zielony przycisk *Code → Download ZIP* na GitHubie i rozpakuj, np. do
+   `C:\Users\<Ty>\webinar-radar`) albo `git clone`.
+3. Otwórz **PowerShell** w tym katalogu (Shift + prawy klik w folderze → „Otwórz w terminalu”) i uruchom:
+   ```powershell
+   py install.py
+   ```
+   Instalator:
+   - tworzy `.venv` i instaluje zależności (`requirements.txt`, wersje przypięte),
+   - kopiuje `.env.example` → `.env` i **prosi o wklejenie klucza API** (znaki nie są widoczne),
+   - tworzy bazę `webinars.db`,
+   - wykonuje test `run_agent.py --dry-run` (bez internetu i bez kosztów),
+   - pyta, czy zarejestrować **harmonogram** (codziennie 9:00 + przy logowaniu/odblokowaniu)
+     i czy wybudzać komputer z uśpienia (domyślnie nie),
+   - tworzy skrót **„Webinar Radar”** na pulpicie (otwiera dashboard).
+4. Uzupełnij w `config.py` opis **`NB_PROFILE`** (co sprzedajecie i komu) — od tego zależy jakość
+   ocen New Business. Klientów docelowych ustawiasz w dashboardzie (punkt 3).
+
+> Jeśli PowerShell blokuje skrypty, instalator sam wywołuje je z `-ExecutionPolicy Bypass`
+> (tylko dla tego jednego polecenia; ustawień systemu nie zmienia).
+
+### macOS / Linux
+
+```bash
+python3 install.py
+```
+Harmonogram: macOS — `launchd` (`~/Library/LaunchAgents/pl.webinarradar.agent.plist`),
+Linux — `systemd --user` timer (`webinar-radar.timer`). Dashboard: `./start_dashboard.sh`.
+
+---
+
+## 2. Plik `.env` (klucz API)
+
+Klucz pobierasz z <https://console.anthropic.com/settings/keys>. W pliku `.env` (obok `run_agent.py`):
+
+```
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+`.env` jest w `.gitignore` — nigdy nie trafia do repozytorium. Zamiast pliku możesz ustawić zmienną
+środowiskową `ANTHROPIC_API_KEY`. Bez klucza przebieg kończy się statusem „błąd” (widocznym w dashboardzie).
+
+---
+
+## 3. Klienci docelowi i ustawienia
+
+Dashboard → zakładka **⚙️ Ustawienia**:
+
+- **Klienci docelowi** — dodawanie (pusty wiersz na dole tabeli), edycja, wyłączenie (*Aktywny*),
+  usuwanie (zaznacz wiersz → kosz) i **💾 Zapisz klientów**.
+  - *Strony WWW*: najlepiej **podstrona z wydarzeniami/webinarami** (np. `https://firma.pl/wydarzenia/`).
+    Jeśli podasz stronę główną, radar sam poszuka linków „webinar / wydarzenia / event / konferencje”
+    (maks. 3 podstrony). Kilka adresów oddziel przecinkiem.
+  - *LinkedIn* **nie jest skanowany** (regulamin) — to link do ręcznego sprawdzenia.
+- **Branże / tematyka** (można dopisać własną), **cel miesięczny**, **minimalna ocena NB**
+  (domyślny filtr), **aktywne agregatory**, **powiadomienie systemowe** po przebiegu.
+- Zmiany obowiązują **od następnego przebiegu**.
+
+Klienci z `config.py → COMPANIES` to tylko dane startowe (wczytywane raz). Potem źródłem prawdy
+jest baza (tabele `target_clients` i `settings`).
+
+**Kiedy wydarzenie jest „trafne”?** Gdy jego tematyka należy do wybranych branż **lub** klient docelowy
+jest organizatorem, partnerem albo prelegentem. Nietrafne są w bazie, ale domyślnie ukryte
+(przełącznik „Pokaż też nietrafne”) i nie są oceniane przez model.
+
+**Licznik „X / 10”** liczy trafne wydarzenia **znalezione w bieżącym miesiącu kalendarzowym**
+(data pierwszego wykrycia, czas warszawski).
+
+---
+
+## 4. Tryb `--dry-run` (demo bez internetu i kosztów)
+
+```powershell
+.venv\Scripts\python.exe run_agent.py --dry-run
+start_dashboard.bat demo
+```
+
+`--dry-run` zamiast internetu i API używa plików z `tests/fixtures/` (daty w fixture'ach są względne,
+więc demo zawsze ma wydarzenia „dziś”, „w tym tygodniu”, minione i bez daty; jedno źródło celowo
+symuluje awarię). Dane trafiają do **osobnej bazy `webinars_demo.db`**, żeby fikcyjne wydarzenia
+nie zmieszały się z prawdziwymi.
+
+Inne przydatne opcje:
+
+| Polecenie | Działanie |
+|---|---|
+| `run_agent.py` | pełny przebieg teraz |
+| `run_agent.py --company Comarch` | tylko jeden klient docelowy (bez agregatorów) |
+| `run_agent.py --if-needed` | tylko jeśli dziś nie było udanego przebiegu i jest po 9:00 (tak wywołuje harmonogram) |
+| `run_agent.py --force` | ręcznie, niezależnie od `--if-needed` (tak wywołuje przycisk w dashboardzie) |
+
+---
+
+## 5. Dashboard
+
+- **Windows:** dwuklik na skrócie „Webinar Radar” na pulpicie albo `start_dashboard.bat`.
+- **macOS/Linux:** `./start_dashboard.sh`.
+
+Przeglądarka otworzy się na <http://localhost:8501>. Dashboard nie musi być włączony o 9:00 —
+przebieg działa niezależnie, a dashboard tylko czyta bazę.
+
+Zakładki: 🔥 Dzisiaj · 🆕 Nowe · 🔄 Zmiany · 📅 Najbliższe 7 dni · 🎤 Udział klientów jako prelegentów ·
+❓ Zapowiedzi bez daty · 📚 Historia firmy · ⚙️ Ustawienia. Filtry w panelu bocznym działają we wszystkich
+zakładkach. Przycisk **„Uruchom przebieg teraz”** (Ustawienia) startuje przebieg w tle i pokazuje postęp.
+
+---
+
+## 6. Harmonogram i nadrabianie zaległości
+
+Harmonogram wywołuje `run_agent.py --if-needed` kilka razy dziennie, ale **przebieg wykona się najwyżej
+raz dziennie** (pierwszy udany po 9:00, czas warszawski). Pozostałe wywołania kończą się od razu,
+bez kosztów.
+
+| Sytuacja | Co się dzieje |
+|---|---|
+| Komputer włączony o 9:00 | przebieg o 9:00 |
+| Komputer wyłączony o 9:00, włączasz o 11:00 | przebieg ~2 min po zalogowaniu |
+| Komputer uśpiony o 9:00, wybudzasz o 10:30 | przebieg po wybudzeniu/odblokowaniu (StartWhenAvailable + wyzwalacz odblokowania) |
+| Logujesz się o 8:30 | nic (przed 9:00), przebieg o 9:00 |
+| O 9:00 brak internetu | wszystkie źródła niedostępne → status „błąd” → ponowienie co godzinę (do 21:00) i przy odblokowaniu |
+| Drugi raz tego samego dnia | `--if-needed` kończy się od razu |
+
+**Windows — szczegóły zadania „WebinarRadar”:** wyzwalacze *codziennie 9:00 (powtarzaj co 1 h przez 12 h)*,
+*przy logowaniu*, *przy odblokowaniu*; „uruchom jak najszybciej po pominięciu zaplanowanego startu”;
+dozwolone na baterii; tylko gdy użytkownik jest zalogowany (bez zapisywania hasła); program
+`.venv\Scripts\pythonw.exe` (bez okna konsoli). Godzina 9:00 w wyzwalaczu jest w strefie systemowej Windows.
+
+### Sprawdzenie harmonogramu
+
+- dashboard → ⚙️ Ustawienia → **Harmonogram** (zarejestrowany?, ostatni i następny przebieg),
+- Windows: `taskschd.msc` → *Biblioteka Harmonogramu zadań* → **WebinarRadar**, albo
+  ```powershell
+  Get-ScheduledTask WebinarRadar | Get-ScheduledTaskInfo
+  ```
+- macOS: `launchctl print gui/$(id -u)/pl.webinarradar.agent`
+- Linux: `systemctl --user list-timers webinar-radar.timer`
+
+### Ponowna rejestracja / usunięcie
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scheduler\install_windows.ps1            # [-WakeToRun]
+powershell -ExecutionPolicy Bypass -File scheduler\uninstall_windows.ps1
+```
+```bash
+bash scheduler/install_macos.sh    # / uninstall_macos.sh
+bash scheduler/install_linux.sh    # / uninstall_linux.sh   (alternatywa: cron — patrz komentarz w skrypcie)
+```
+Usunięcie harmonogramu nie usuwa bazy ani ustawień.
+
+---
+
+## 7. Koszty
+
+Docelowo **ok. 1–3 USD miesięcznie** (cel ≤ 3–5 USD). Jak to osiągamy:
+
+- strona, której treść się nie zmieniła (hash oczyszczonego tekstu), **nie jest wysyłana do modelu**,
+- strony z danymi strukturalnymi `schema.org/Event` (JSON-LD) są czytane w kodzie — bez modelu,
+- do modelu idzie czysty tekst (bez menu, stopek, skryptów); pojedyncze zapytanie < 100 tys. tokenów,
+- ekstrakcja: `claude-haiku-5-5`; ocena New Business: `claude-sonnet-5-5` **tylko dla trafnych, nowych
+  lub zmienionych** wydarzeń, wsadowo (do 10 wydarzeń w jednym zapytaniu), obie z `effort=low`,
+- limit `MAX_API_CALLS_PER_RUN = 150` wywołań na przebieg (reszta czeka na następny przebieg),
+- liczba wywołań, tokeny i szacowany koszt każdego przebiegu → ⚙️ Ustawienia → **Koszty API**.
+
+Ocena Sonnetem ma włączony mechanizm *server-side fallback*: jeśli model odmówi odpowiedzi z powodów
+bezpieczeństwa, API samo ponowi zapytanie na modelu zapasowym.
+
+---
+
+## 8. Rozwiązywanie problemów
+
+Wszystkie przebiegi (także z harmonogramu) logują się do **`logs/agent.log`** (rotacja 5 × 1 MB).
+
+| Problem | Co zrobić |
+|---|---|
+| **Komputer był uśpiony / wyłączony o 9:00** | Nic — przebieg nadrobi się po zalogowaniu/odblokowaniu (sekcja 6). Chcesz punktualnie? Zarejestruj z `-WakeToRun`. |
+| **Brak internetu** | Przebieg kończy się statusem „błąd” i zostanie ponowiony (co godzinę do 21:00, przy odblokowaniu). Częściowe awarie źródeł widać w nagłówku dashboardu. |
+| **Źródło niedostępne / HTTP 403** | Niektóre serwisy blokują automaty — źródło dostaje status błędu, reszta przebiegu działa. Sprawdź adres w przeglądarce; ewentualnie wyłącz agregator w Ustawieniach. |
+| **„Zablokowane przez robots.txt”** | Strona zabrania automatycznego pobierania — radar to respektuje. Podaj inną podstronę lub sprawdzaj ręcznie. |
+| **Zmieniła się struktura strony** | Ekstrakcja oparta jest na tekście, więc zwykle działa dalej. Dla agregatorów popraw `content_selector` / `link_selector` w `config.py → AGGREGATORS` (F12 w przeglądarce). Strony generowane w całości przez JavaScript nie są obsługiwane — podaj adres podstrony z treścią lub wyłącz źródło. |
+| **Brak wydarzeń z firmy** | Wskaż podstronę z wydarzeniami zamiast strony głównej (Ustawienia → Klienci docelowi). |
+| **„Brak ANTHROPIC_API_KEY” / „Nieprawidłowy klucz API”** | Uzupełnij `.env` (sekcja 2). |
+| **Przebieg „w toku” od dawna** | Proces został przerwany (np. wyłączenie komputera). Następny przebieg uruchomi się normalnie — blokada `run.lock` zwalnia się automatycznie. |
+| **Dashboard nie startuje** | Uruchom `start_dashboard.bat` z terminala i przeczytaj komunikat; port 8501 zajęty → Streamlit użyje 8502. |
+
+---
+
+## 9. Testy
+
+```powershell
+.venv\Scripts\python.exe -m pytest
+```
+Testy obejmują statusy czasowe (północ, zmiana czasu letni/zimowy), konwersję stref, deduplikację,
+wykrywanie zmian, regułę trafności, logikę `--if-needed`, blokadę, pomijanie niezmienionych stron,
+parsowanie odpowiedzi modelu (poprawny i błędny JSON), pełny `--dry-run` oraz dashboard na pustej
+i wypełnionej bazie (`streamlit.testing`).
+
+---
+
+## 10. Struktura
+
+```
+config.py         konfiguracja i dane startowe (COMPANIES, AGGREGATORS, TOPICS, NB_PROFILE, statusy, modele, limity)
+dates.py          daty PL/EN, strefy czasowe, statusy czasowe (w kodzie, nie w modelu)
+costs.py          cennik modeli, licznik wywołań i kosztu
+database.py       SQLite (WAL): events, event_changes, runs, source_status, target_clients, settings, page_hashes
+scraper.py        scrapling Fetcher, robots.txt, opóźnienia, czyszczenie HTML, JSON-LD, hash treści
+processor.py      Claude (structured outputs + Pydantic), dedup, zmiany, trafność, ocena NB
+run_agent.py      orkiestrator (--dry-run, --company, --if-needed, --force), blokada, logi
+dashboard.py      Streamlit
+install.py        jednorazowa instalacja
+scheduler/        install_/uninstall_ windows.ps1 · macos.sh · linux.sh, status.py
+start_dashboard.bat / .sh
+tests/ + tests/fixtures/
+```
+
+### Uwagi projektowe
+
+- **Daty i strefy** liczone są w kodzie (`zoneinfo` + `dateutil` z obsługą polskich nazw miesięcy).
+  Brak strefy → Europe/Warsaw i flaga „strefa założona”; brak godziny → karta pokazuje „godzina nieznana”.
+- **Deduplikacja:** klucz z kanonicznego linku do zapisów (bez `utm_*` itp.), a gdy go brak — z firmy, tytułu
+  i daty. Dodatkowo to samo wydarzenie z innego źródła (ten sam tytuł i dzień) jest scalane, a link
+  dopisywany do źródeł.
+- **Zmiany** (data, godzina, prowadzący, link do zapisów) trafiają do `event_changes`; brak informacji
+  w jednym ze źródeł nie jest traktowany jako zmiana.
+- **„Udział klientów jako prelegentów”** pokazuje klienta docelowego wymienionego wśród prowadzących lub
+  w opisie **cudzego** wydarzenia (własne wydarzenia klienta są i tak trafne, ale nie zaśmiecają tej zakładki).
+- **Scrapling 0.5** udostępnia zwykły `Fetcher` (HTTP) i tryb „stealth”. Radar używa wyłącznie zwykłego
+  `Fetcher` z własnym User-Agentem — bez podszywania się pod przeglądarkę i obchodzenia zabezpieczeń.

@@ -5,7 +5,6 @@ toolbarMode = "minimal"
 gatherUsageStats = false
 
 [server]
-headless = true
 port = 8501
 
 [theme]

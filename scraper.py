@@ -233,6 +233,7 @@ class Scraper:
         self.max_retries = max_retries
         self.sleep = sleep
         self._robots: dict[str, Protego | None] = {}
+        self._robots_errors: dict[str, str] = {}
         self._last_request: dict[str, float] = {}
 
     # robots.txt -----------------------------------------------------------------------------
@@ -248,18 +249,24 @@ class Scraper:
             resp = self._get(origin + "/robots.txt", retries=0)
             if resp.status >= 500:
                 rp = None
+                self._robots_errors[origin] = f"robots.txt niedostępny (HTTP {resp.status})"
             elif resp.status >= 400:
                 rp = Protego.parse("")  # brak robots.txt = wszystko dozwolone
             else:
-                rp = Protego.parse(resp.html.lstrip("﻿"))
-        except FetchError:
+                rp = Protego.parse(resp.html.lstrip("\ufeff"))
+        except FetchError as exc:
             rp = None
+            self._robots_errors[origin] = f"Brak połączenia: {exc}"
         self._robots[origin] = rp
         return rp
 
     def allowed(self, url: str) -> bool:
         rp = self._robots_for(url)
         return rp is not None and rp.can_fetch(url, config.USER_AGENT)
+
+    def _blocked_reason(self, url: str) -> str:
+        parsed = urlparse(url)
+        return self._robots_errors.get(f"{parsed.scheme}://{parsed.netloc}", "Zablokowane przez robots.txt")
 
     # pobieranie -----------------------------------------------------------------------------
 
@@ -305,7 +312,7 @@ class Scraper:
             return PageResult(source, url, False, error="Domena wykluczona (LinkedIn) — sprawdź ręcznie", hash_key=hash_key)
         try:
             if not self.allowed(url):
-                return PageResult(source, url, False, error="Zablokowane przez robots.txt", hash_key=hash_key)
+                return PageResult(source, url, False, error=self._blocked_reason(url), hash_key=hash_key)
             resp = self._get(url)
         except FetchError as exc:
             return PageResult(source, url, False, error=str(exc), hash_key=hash_key)
