@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+webinars.db
+webinars.db-*
+logs/
+run.lock
+.streamlit/secrets.toml
