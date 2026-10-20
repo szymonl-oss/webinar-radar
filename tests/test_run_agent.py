@@ -164,6 +164,18 @@ def test_niche_run_only_queries_that_niche(db_path):
     db.close()
 
 
+def test_robots_blocked_web_pages_are_skipped_and_domain_remembered(db_path):
+    assert run_agent.main(["--dry-run", "--db", str(db_path), "--niche", "Cloud"]) == 0
+    db = Database(db_path)
+    run = db.latest_run()
+    names = [s["zrodlo"] for s in db.source_statuses(run["id"])]
+    assert names == ["Eventbrite (nisza: Cloud)"]  # obie strony z internetu pominięte przed pobraniem, bez błędu
+    assert "2 pominięto (robots.txt" in run["komunikat"]
+    # cała domena zablokowana → zapamiętana; częściowo zablokowana → nie
+    assert db.get_setting(run_agent.ROBOTS_BLOCKED_KEY) == ["zablokowane.example.pl"]
+    db.close()
+
+
 def test_niche_run_searches_internet_for_that_niche_only(db_path):
     assert run_agent.main(["--dry-run", "--db", str(db_path), "--niche", "AI"]) == 0
     db = Database(db_path)

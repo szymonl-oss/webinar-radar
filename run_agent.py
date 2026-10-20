@@ -33,6 +33,7 @@ log = logging.getLogger("webinar_radar")
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_LOCKED = 2
+ROBOTS_BLOCKED_KEY = "_robots_blocked_domains"  # domeny blokujące boty — wyszukiwarka je pomija
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -203,26 +204,36 @@ def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None
     if niche and not any(n["nazwa"].lower() == niche.lower() for n in niches):
         raise ValueError(f"Nie znaleziono niszy „{niche}”")
 
+    scraper = Scraper(fetch=FixtureFetcher(), delay_s=0, sleep=lambda s: None) if dry_run else Scraper()
     tracker = UsageTracker()
     web_errors: list[str] = []
+    web_note: str | None = None
     if not company and settings.get(config.SETTING_WEB_SEARCH, True):
         web_niches = [n for n in niches if (n["nazwa"].lower() == niche.lower() if niche else n["aktywna"])]
 
         def web_progress(i: int, n: int, name: str) -> None:
             db.update_run_progress(run_id, f"Szukanie w internecie: {name} ({i + 1}/{n})", 0.02 + 0.08 * i / max(n, 1))
 
-        searcher = fixture_searcher() if dry_run else claude_searcher()
-        found = discover_sources(web_niches, tracker, searcher, on_progress=web_progress)
+        skip_domains = list(db.get_setting(ROBOTS_BLOCKED_KEY) or [])
+        searcher = fixture_searcher() if dry_run else claude_searcher(skip_domains=skip_domains)
+        found = discover_sources(web_niches, tracker, searcher, on_progress=web_progress,
+                                 is_allowed=scraper.allowed, site_blocked=scraper.site_blocked,
+                                 skip_domains=skip_domains)
         known = {s.url for s in sources}
         sources += [s for s in found.sources if s.url not in known]
         web_errors = found.errors
         for err in web_errors:
             db.record_source_status(run_id, "Wyszukiwarka internetowa", None, False, komunikat=err)
+        if found.blocked_domains:
+            remembered = list(dict.fromkeys(found.blocked_domains + skip_domains))[: config.ROBOTS_BLOCKED_DOMAINS_MAX]
+            db.set_setting(ROBOTS_BLOCKED_KEY, remembered)
+        web_note = (f"Internet: {len(found.sources)} stron do pobrania, {len(found.robots_skipped)} pominięto "
+                    f"(robots.txt zabrania botom)" + (f"; nowe zablokowane domeny: {', '.join(found.blocked_domains)}"
+                                                      if found.blocked_domains else ""))
+        log.info(web_note)
     if niche and not sources:
         raise ValueError(f"Brak źródeł dla niszy „{niche}” — włącz szukanie w internecie albo agregator Eventbrite")
     log.info("Przebieg #%d: %d źródeł%s", run_id, len(sources), " (dry-run)" if dry_run else "")
-
-    scraper = Scraper(fetch=FixtureFetcher(), delay_s=0, sleep=lambda s: None) if dry_run else Scraper()
 
     def scrape_progress(i: int, n: int, name: str) -> None:
         db.update_run_progress(run_id, f"Pobieranie: {name} ({i + 1}/{n})", 0.1 + 0.4 * i / max(n, 1))
@@ -253,6 +264,7 @@ def execute(db: Database, run_id: int, dry_run: bool, company: str | None = None
         "status": status, "stats": stats, "tracker": tracker,
         "failed_sources": [f"{p.source.nazwa}: {p.error}" for p in failed_sources] + web_errors,
         "pages": len(pages),
+        "web_note": web_note,
     }
 
 
@@ -311,7 +323,7 @@ def _run_locked(db: Database, args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     stats, tracker = result["stats"], result["tracker"]
-    notes = result["failed_sources"] + stats.errors
+    notes = ([result["web_note"]] if result.get("web_note") else []) + result["failed_sources"] + stats.errors
     db.finish_run(
         run_id, result["status"], nowe=stats.nowe, zmienione=stats.zmienione, api_calls=tracker.calls,
         tokens_in=tracker.tokens_in, tokens_out=tracker.tokens_out, koszt_usd=round(tracker.cost, 6),

@@ -89,3 +89,20 @@ def test_budget_stops_discovery():
 
     res = discover_sources([{"nazwa": "a"}, {"nazwa": "b"}], tracker, searcher)
     assert len(res.sources) == 1 and "limit" in res.errors[0]
+
+
+def test_robots_prefilter_and_skip_domains():
+    urls = ["https://zly.pl/a", "https://czesciowo.pl/b", "https://dobry.pl/c", "https://pominiety.pl/d"]
+    res = discover_sources(
+        [{"nazwa": "AI"}], UsageTracker(), lambda n, t: urls,
+        is_allowed=lambda u: "dobry" in u, site_blocked=lambda u: "zly" in u, skip_domains=["pominiety.pl"],
+    )
+    assert [s.url for s in res.sources] == ["https://dobry.pl/c"]
+    assert res.robots_skipped == ["https://zly.pl/a", "https://czesciowo.pl/b", "https://pominiety.pl/d"]
+    assert res.blocked_domains == ["zly.pl"]
+
+
+def test_skip_domains_go_into_prompt():
+    client = FakeClient([_resp("[]")])
+    claude_searcher(client, skip_domains=["zoom.us", "sap.com"])(BANK, UsageTracker())
+    assert "Pomiń te domeny" in client.calls[0]["messages"][0]["content"] and "zoom.us" in client.calls[0]["messages"][0]["content"]

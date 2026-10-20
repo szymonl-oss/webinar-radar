@@ -36,9 +36,15 @@ Odpowiedz na końcu WYŁĄCZNIE listą JSON (bez komentarza):
 class DiscoveryResult:
     sources: list[Source] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    robots_skipped: list[str] = field(default_factory=list)  # adresy pominięte, bo robots.txt zabrania
+    blocked_domains: list[str] = field(default_factory=list)  # domeny blokujące całą stronę (do zapamiętania)
 
 
-def _prompt(niche: dict[str, Any], today: date) -> str:
+def domain_of(url: str) -> str:
+    return urlparse(url).netloc.lower().removeprefix("www.")
+
+
+def _prompt(niche: dict[str, Any], today: date, skip_domains: list[str] | None = None) -> str:
     kws = [k for k in niche.get("slowa_kluczowe") or [] if k.lower() != niche["nazwa"].lower()][:8]
     until = today + timedelta(days=config.WEB_SEARCH_HORIZON_DAYS)
     lines = [f"Nisza: {niche['nazwa']}"]
@@ -48,6 +54,8 @@ def _prompt(niche: dict[str, Any], today: date) -> str:
         lines.append("To branża klientów — szukaj wydarzeń o technologii/IT/cyfryzacji w tej branży.")
     lines.append(f"Okres: od {today.isoformat()} do {until.isoformat()}. Rynek: Polska lub online.")
     lines.append(f"Podaj maksymalnie {config.WEB_SEARCH_MAX_URLS_PER_NICHE} wydarzeń.")
+    if skip_domains:
+        lines.append("Pomiń te domeny (nie pozwalają na automatyczne pobieranie): " + ", ".join(skip_domains[:40]))
     return "\n".join(lines)
 
 
@@ -76,12 +84,12 @@ def parse_urls(text: str) -> list[str]:
 Searcher = Callable[[dict[str, Any], UsageTracker], list[str]]
 
 
-def claude_searcher(client: Any = None) -> Searcher:
+def claude_searcher(client: Any = None, skip_domains: list[str] | None = None) -> Searcher:
     """Wyszukiwanie przez Claude + web search (koszt doliczany do trackera przebiegu)."""
 
     def search(niche: dict[str, Any], tracker: UsageTracker) -> list[str]:
-        text = run_web_search(DISCOVERY_SYSTEM, _prompt(niche, now_warsaw().date()), tracker, client=client,
-                              max_searches=config.WEB_SEARCH_MAX_SEARCHES)
+        text = run_web_search(DISCOVERY_SYSTEM, _prompt(niche, now_warsaw().date(), skip_domains), tracker,
+                              client=client, max_searches=config.WEB_SEARCH_MAX_SEARCHES)
         return parse_urls(text)
 
     return search
@@ -101,10 +109,18 @@ def fixture_searcher(fixtures_dir: Path = config.FIXTURES_DIR) -> Searcher:
 
 
 def discover_sources(niches: list[dict[str, Any]], tracker: UsageTracker, searcher: Searcher,
-                     on_progress: Callable[[int, int, str], None] | None = None) -> DiscoveryResult:
-    """Źródła „Internet (nisza)” dla podanych nisz; wspólny limit adresów na przebieg, bez duplikatów."""
+                     on_progress: Callable[[int, int, str], None] | None = None,
+                     is_allowed: Callable[[str], bool] | None = None,
+                     site_blocked: Callable[[str], bool] | None = None,
+                     skip_domains: list[str] | None = None) -> DiscoveryResult:
+    """Źródła „Internet (nisza)” dla podanych nisz; wspólny limit adresów na przebieg, bez duplikatów.
+
+    `is_allowed` (robots.txt) odsiewa adresy od razu — zablokowane nie są pobierane ani zgłaszane jako błąd;
+    domeny blokujące całą stronę trafiają do `blocked_domains`, żeby wyszukiwarka je potem pomijała.
+    """
     result = DiscoveryResult()
     seen: set[str] = set()
+    skip = set(skip_domains or [])
     for i, niche in enumerate(niches):
         if on_progress:
             on_progress(i, len(niches), niche["nazwa"])
@@ -124,6 +140,15 @@ def discover_sources(niches: list[dict[str, Any]], tracker: UsageTracker, search
             if not canon or canon in seen or len(result.sources) >= config.WEB_SEARCH_MAX_URLS_PER_RUN:
                 continue
             seen.add(canon)
+            if domain_of(url) in skip:
+                result.robots_skipped.append(url)
+                continue
+            if is_allowed is not None and not is_allowed(url):
+                result.robots_skipped.append(url)
+                if site_blocked is not None and site_blocked(url):
+                    skip.add(domain_of(url))
+                    result.blocked_domains.append(domain_of(url))
+                continue
             result.sources.append(Source(
                 key=f"{KIND_WEB}:{canon}", nazwa=f"Internet ({niche['nazwa']})", url=url, kind=KIND_WEB,
             ))

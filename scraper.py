@@ -240,6 +240,7 @@ class Scraper:
         self.sleep = sleep
         self._robots: dict[str, Protego | None] = {}
         self._robots_errors: dict[str, str] = {}
+        self._robots_own_group: set[str] = set()  # strony z osobną grupą „User-agent: WebinarRadar”
         self._last_request: dict[str, float] = {}
 
     # robots.txt -----------------------------------------------------------------------------
@@ -259,20 +260,46 @@ class Scraper:
             elif resp.status >= 400:
                 rp = Protego.parse("")  # brak robots.txt = wszystko dozwolone
             else:
-                rp = Protego.parse(resp.html.lstrip("\ufeff"))
+                text = resp.html.lstrip("\ufeff")
+                rp = Protego.parse(text)
+                own = re.compile(rf"^\s*user-agent\s*:\s*{re.escape(config.ROBOTS_AGENT_TOKEN)}\s*$", re.I | re.M)
+                if own.search(text):
+                    self._robots_own_group.add(origin)
         except FetchError as exc:
             rp = None
             self._robots_errors[origin] = f"Brak połączenia: {exc}"
         self._robots[origin] = rp
         return rp
 
+    def _agent(self, url: str) -> str:
+        """Grupa reguł robots.txt: nasza, jeśli strona ją ma, inaczej ogólna „*”.
+
+        Nie podajemy Protego pełnej nazwy bota, bo dopasowuje ona grupy po samym początku nazwy
+        (np. „User-agent: web” blokowałoby „WebinarRadar”).
+        """
+        parsed = urlparse(url)
+        own = f"{parsed.scheme}://{parsed.netloc}" in self._robots_own_group
+        return config.ROBOTS_AGENT_TOKEN if own else "*"
+
     def allowed(self, url: str) -> bool:
         rp = self._robots_for(url)
-        return rp is not None and rp.can_fetch(url, config.USER_AGENT)
+        return rp is not None and rp.can_fetch(url, self._agent(url))
+
+    def site_blocked(self, url: str) -> bool:
+        """Czy robots.txt zabrania nam całej strony (ścieżka „/”) — wtedy domenę warto pomijać w wyszukiwaniu."""
+        parsed = urlparse(url)
+        root = f"{parsed.scheme}://{parsed.netloc}/"
+        rp = self._robots_for(root)
+        return rp is not None and not rp.can_fetch(root, self._agent(root))
 
     def _blocked_reason(self, url: str) -> str:
         parsed = urlparse(url)
-        return self._robots_errors.get(f"{parsed.scheme}://{parsed.netloc}", "Zablokowane przez robots.txt")
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        if origin in self._robots_errors:
+            return self._robots_errors[origin]
+        who = (f"reguła dla „{config.ROBOTS_AGENT_TOKEN}”" if origin in self._robots_own_group
+               else "reguła dla wszystkich botów, User-agent: *")
+        return f"Zablokowane przez robots.txt strony ({who})"
 
     # pobieranie -----------------------------------------------------------------------------
 
@@ -281,7 +308,7 @@ class Scraper:
         delay = self.delay_s
         rp = self._robots.get(f"{urlparse(url).scheme}://{host}")
         if rp is not None:
-            crawl_delay = rp.crawl_delay(config.USER_AGENT)
+            crawl_delay = rp.crawl_delay(self._agent(url))
             if crawl_delay:
                 delay = max(delay, min(float(crawl_delay), 10.0))
         last = self._last_request.get(host)

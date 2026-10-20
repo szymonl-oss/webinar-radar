@@ -101,6 +101,22 @@ def test_robots_disallow():
     assert not r.ok and "robots" in r.error and "https://acme.pl/" not in fetch.calls
 
 
+def test_robots_rules_for_other_bots_do_not_apply():
+    robots = ("User-agent: monitoring\nDisallow: /\n\nUser-agent: robot\nDisallow: /\n\n"
+              "User-agent: web\nDisallow: /\n\nUser-agent: *\nAllow: /\n")
+    s, _ = _scraper({"https://acme.pl/robots.txt": robots, "https://acme.pl/": PAGE})
+    assert s.allowed("https://acme.pl/wydarzenia/")
+
+
+def test_robots_reason_names_the_rule():
+    s, _ = _scraper({"https://acme.pl/robots.txt": "User-agent: WebinarRadar\nDisallow: /\n"})
+    r = s.fetch_page(Source(key="k", nazwa="ACME", url="https://acme.pl/x", kind="klient"))
+    assert "webinarradar" in r.error.lower()
+    s2, _ = _scraper({"https://b.pl/robots.txt": "User-agent: *\nDisallow: /\n"})
+    assert s2.site_blocked("https://b.pl/a/b") and "wszystkich botów" in s2.fetch_page(
+        Source(key="k", nazwa="B", url="https://b.pl/a", kind="klient")).error
+
+
 def test_robots_missing_allows_and_discovery():
     home = '<main><a href="/wydarzenia/">Wydarzenia</a></main>'
     s, fetch = _scraper({"https://acme.pl/": home, "https://acme.pl/wydarzenia/": PAGE})

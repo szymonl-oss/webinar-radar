@@ -241,7 +241,11 @@ MAX_CHUNKS_PER_PAGE = 3
 
 # --- Scraper ---------------------------------------------------------------------------------
 
-USER_AGENT = "WebinarRadar/1.0 (+lokalny monitoring wydarzen branzowych; respektuje robots.txt)"
+USER_AGENT = "WebinarRadar/1.0"
+# Nazwa bota dopasowywana do grup „User-agent:” w robots.txt (tylko token produktu, nie cały nagłówek —
+# inaczej słowa z opisu mogłyby przypadkiem pasować do reguł innych botów).
+ROBOTS_AGENT_TOKEN = "WebinarRadar"
+ROBOTS_BLOCKED_DOMAINS_MAX = 200  # ile domen zablokowanych przez robots.txt pamiętać dla wyszukiwarki
 REQUEST_TIMEOUT_S = 20
 MAX_RETRIES = 2
 REQUEST_DELAY_S = 2.0
