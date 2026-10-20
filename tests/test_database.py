@@ -51,8 +51,25 @@ def test_settings_roundtrip(db):
 
 def test_default_niches_seeded_with_keywords(db):
     niches = {n["nazwa"]: n for n in db.list_niches()}
-    assert set(niches) == set(config.TOPICS) and all(n["aktywna"] for n in niches.values())
-    assert "sztuczna inteligencja" in niches["AI"]["slowa_kluczowe"]
+    assert set(niches) == set(config.TOPICS) | set(config.DEFAULT_INDUSTRY_NICHES)
+    assert all(n["aktywna"] for n in niches.values())
+    assert "sztuczna inteligencja" in niches["AI"]["slowa_kluczowe"] and niches["AI"]["typ"] == config.NICHE_TOPIC
+    assert niches["Bankowość"]["typ"] == niches["Ubezpieczenia"]["typ"] == config.NICHE_INDUSTRY
+
+
+def test_deleted_industry_niche_does_not_come_back(db_path):
+    db = Database(db_path)
+    bank = next(n for n in db.list_niches() if n["nazwa"] == "Bankowość")
+    db.delete_niche(bank["id"])
+    db.close()
+    db = Database(db_path)
+    assert "Bankowość" not in {n["nazwa"] for n in db.list_niches()}
+    with pytest.raises(ValueError):
+        db.add_niche("Leasing", typ="coś")
+    nid = db.add_niche("Leasing", "leasing", typ=config.NICHE_INDUSTRY)
+    db.update_niche(nid, typ=config.NICHE_TOPIC)
+    assert next(n for n in db.list_niches() if n["id"] == nid)["typ"] == config.NICHE_TOPIC
+    db.close()
 
 
 def test_niches_crud(db):
@@ -90,6 +107,7 @@ def test_migration_from_legacy_topics_and_old_runs_table(db_path):
     db = Database(db_path)
     niches = {n["nazwa"]: n["aktywna"] for n in db.list_niches()}
     assert niches["AI"] and niches["Fintech"] and not niches["HR"]  # wyłączone branże zostają wyłączone
+    assert niches["Bankowość"]  # gotowe nisze-branże dochodzą też do starej bazy
     assert db.list_runs()[0]["zakres"] == config.SCOPE_FULL
     db.close()
     db = Database(db_path)  # migracja tylko raz

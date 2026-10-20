@@ -182,3 +182,40 @@ def test_schedule_settings_saved(app, db_path):
     assert db.get_setting(config.SETTING_RUN_WEEKDAY) == 4 and db.get_setting(config.SETTING_FREQUENCY) == config.FREQ_WEEKLY
     db.close()
     assert any("piątek" in c.value for c in at.caption)
+
+
+def test_add_industry_niche_from_dashboard(app, db_path):
+    at = app()
+    at.text_input(key="an_nazwa").input("Leasing")
+    at.text_input(key="an_slowa").input("leasing, flota")
+    at.radio(key="an_typ").set_value(config.NICHE_INDUSTRY)
+    _submit(at, "Dodaj niszę")
+    assert not at.exception
+    db = Database(db_path)
+    niche = next(n for n in db.list_niches() if n["nazwa"] == "Leasing")
+    db.close()
+    assert niche["typ"] == config.NICHE_INDUSTRY
+
+
+def test_save_niches_keeps_types(db_path, monkeypatch):
+    import importlib
+
+    monkeypatch.setattr(config, "DB_PATH", db_path)
+    monkeypatch.setattr(sys, "argv", ["dashboard.py"])
+    sys.modules.pop("dashboard", None)
+    dash = importlib.import_module("dashboard")
+    db = Database(db_path)
+    niches = db.list_niches()
+    db.close()
+    before = pd.DataFrame([{"id": n["id"], "aktywna": n["aktywna"], "nazwa": n["nazwa"],
+                            "typ": config.NICHE_TYPE_LABELS[n["typ"]], "slowa_kluczowe": ", ".join(n["slowa_kluczowe"])}
+                           for n in niches])
+    after = before.copy()
+    ai = after.index[after["nazwa"] == "AI"][0]
+    after.loc[ai, "typ"] = config.NICHE_TYPE_LABELS[config.NICHE_INDUSTRY]
+    dash.save_niches(before, after)
+    db = Database(db_path)
+    types = {n["nazwa"]: n["typ"] for n in db.list_niches()}
+    db.close()
+    assert types["AI"] == config.NICHE_INDUSTRY and types["Bankowość"] == config.NICHE_INDUSTRY
+    assert types["Cloud"] == config.NICHE_TOPIC

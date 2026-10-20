@@ -36,6 +36,7 @@ STALE_RUN_AFTER = timedelta(hours=2)
 WEEKDAYS = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."]
 SORT_SCORE = "Ocena NB (najwyższe najpierw)"
 SORT_DATE = "Data (najbliższe najpierw)"
+INDUSTRY_NAMES: set[str] = set()  # nazwy nisz-branż (inny kolor odznaki); ustawiane w main()
 
 
 # --- Dane ---------------------------------------------------------------------------------------
@@ -111,7 +112,7 @@ def render_event(e: dict[str, Any]) -> None:
         if not e.get(config.FLAG_TRAFNE):
             badges.append(":gray-badge[nietrafne]")
         for t in e.get("tematyka") or []:
-            badges.append(f":gray-badge[{t}]")
+            badges.append(f":blue-badge[🏦 {t}]" if t in INDUSTRY_NAMES else f":gray-badge[{t}]")
 
         when = fmt_dt(e.get("data_start"), with_time=bool(e.get("godzina_znana")))
         if e.get("data_start") and not e.get("godzina_znana"):
@@ -562,6 +563,12 @@ def save_clients(before: pd.DataFrame, after: pd.DataFrame) -> str:
 # --- Ustawienia: nisze ---------------------------------------------------------------------------
 
 
+NICHE_TYPE_HELP = {
+    config.NICHE_TOPIC: "Temat (np. AI, Cloud) — wystarczy, żeby wydarzenie było trafne",
+    config.NICHE_INDUSTRY: "Branża klientów (np. Bankowość) — trafne tylko wydarzenia technologiczne z tej branży",
+}
+
+
 def add_niche_form() -> None:
     with st.form("add_niche", clear_on_submit=True):
         st.markdown("**➕ Dodaj niszę**")
@@ -569,6 +576,8 @@ def add_niche_form() -> None:
         nazwa = c1.text_input("Nazwa niszy *", placeholder="np. Fintech", key="an_nazwa")
         slowa = c2.text_input("Słowa kluczowe (po przecinku, opcjonalnie)",
                               placeholder="np. płatności, BLIK, bankowość cyfrowa", key="an_slowa")
+        typ = st.radio("Typ niszy", config.NICHE_TYPES, format_func=lambda t: NICHE_TYPE_HELP[t],
+                       horizontal=True, key="an_typ")
         submitted = st.form_submit_button("Dodaj niszę", type="primary")
     if not submitted:
         return
@@ -578,7 +587,7 @@ def add_niche_form() -> None:
     keywords = clean_keywords([nazwa.strip()] + clean_keywords(slowa)) if slowa.strip() else []
     db = open_db()
     try:
-        db.add_niche(nazwa, keywords)
+        db.add_niche(nazwa, keywords, typ=typ)
     except ValueError as exc:
         st.error(str(exc))
         return
@@ -592,17 +601,25 @@ def settings_niches(data: dict[str, Any]) -> None:
     st.subheader("🏷️ Nisze (tematyka)")
     st.caption("Nazwa niszy jest zapytaniem w agregatorach. Słowa kluczowe pomagają rozpoznać temat wydarzenia "
                "(odmiana się liczy: „płatności” znajdzie też „płatnościach”). Puste słowa = szukaj po samej nazwie. "
-               "Wydarzenie jest trafne, gdy dotyczy aktywnej niszy albo występuje w nim jedna z Twoich firm.")
+               "**Temat** (AI, Cloud…) wystarczy, żeby wydarzenie było trafne. **Branża klientów** (Bankowość, "
+               "Ubezpieczenia…) zawęża: trafne są tylko wydarzenia z tej branży, które dotyczą też technologii "
+               "(np. „AI w likwidacji szkód”), a nie np. „Kredyty hipoteczne 2027”. Wydarzenie z Twoją firmą "
+               "jest trafne zawsze.")
     add_niche_form()
     df = pd.DataFrame([{
-        "id": n["id"], "aktywna": n["aktywna"], "nazwa": n["nazwa"], "slowa_kluczowe": ", ".join(n["slowa_kluczowe"]),
-    } for n in data["niches"]], columns=["id", "aktywna", "nazwa", "slowa_kluczowe"])
+        "id": n["id"], "aktywna": n["aktywna"], "nazwa": n["nazwa"],
+        "typ": config.NICHE_TYPE_LABELS[n.get("typ") or config.NICHE_TOPIC],
+        "slowa_kluczowe": ", ".join(n["slowa_kluczowe"]),
+    } for n in data["niches"]], columns=["id", "aktywna", "nazwa", "typ", "slowa_kluczowe"])
     edited = st.data_editor(
         df, key="niches_editor", num_rows="dynamic", hide_index=True, width="stretch",
-        column_order=["aktywna", "nazwa", "slowa_kluczowe"],
+        column_order=["aktywna", "nazwa", "typ", "slowa_kluczowe"],
         column_config={
             "aktywna": st.column_config.CheckboxColumn("Aktywna", default=True),
             "nazwa": st.column_config.TextColumn("Nazwa", required=True),
+            "typ": st.column_config.SelectboxColumn("Typ", options=list(config.NICHE_TYPE_LABELS.values()),
+                                                    default=config.NICHE_TYPE_LABELS[config.NICHE_TOPIC],
+                                                    required=True),
             "slowa_kluczowe": st.column_config.TextColumn("Słowa kluczowe (po przecinku)", width="large"),
         },
     )
@@ -624,15 +641,16 @@ def save_niches(before: pd.DataFrame, after: pd.DataFrame) -> str:
             nazwa = str(row.get("nazwa") or "").strip()
             slowa = str(row.get("slowa_kluczowe") or "")
             aktywna = bool(row.get("aktywna")) if row.get("aktywna") is not None else True
+            typ = next((k for k, v in config.NICHE_TYPE_LABELS.items() if v == row.get("typ")), config.NICHE_TOPIC)
             rid = row.get("id")
             if rid is None or pd.isna(rid):
                 if nazwa:
-                    db.add_niche(nazwa, slowa, aktywna)
+                    db.add_niche(nazwa, slowa, aktywna, typ=typ)
                     added += 1
                 continue
             rid = int(rid)
             kept.add(rid)
-            db.update_niche(rid, nazwa=nazwa, slowa_kluczowe=slowa, aktywna=aktywna)
+            db.update_niche(rid, nazwa=nazwa, slowa_kluczowe=slowa, aktywna=aktywna, typ=typ)
             updated += 1
         removed = old_ids - kept
         for rid in removed:
@@ -763,6 +781,8 @@ def main() -> None:
         st.stop()
         return
 
+    INDUSTRY_NAMES.clear()
+    INDUSTRY_NAMES.update(n["nazwa"] for n in data["niches"] if n.get("typ") == config.NICHE_INDUSTRY)
     render_header(data)
     if "flash" in st.session_state:
         st.success(st.session_state.pop("flash"))

@@ -395,12 +395,21 @@ def niches_from_text(text: str, niches: list[dict[str, Any]]) -> list[str]:
 
 
 def niche_hints(niches: list[dict[str, Any]], per_niche: int = 6) -> str:
-    """Lista nisz do promptu: „- Fintech (fintech, płatności, BLIK)”."""
-    lines = []
-    for n in niches:
+    """Lista nisz do promptu, osobno tematy i branże: „- Fintech (płatności, BLIK)”."""
+
+    def line(n: dict[str, Any]) -> str:
         kws = [k for k in (n.get("slowa_kluczowe") or []) if k.lower() != n["nazwa"].lower()][:per_niche]
-        lines.append(f"  - {n['nazwa']}" + (f" ({', '.join(kws)})" if kws else ""))
-    return "\n".join(lines) or "  (brak — zwróć pustą listę)"
+        return f"  - {n['nazwa']}" + (f" ({', '.join(kws)})" if kws else "")
+
+    topics = [line(n) for n in niches if n.get("typ", config.NICHE_TOPIC) != config.NICHE_INDUSTRY]
+    industries = [line(n) for n in niches if n.get("typ") == config.NICHE_INDUSTRY]
+    parts = []
+    if topics:
+        parts.append("  Tematy (technologie):\n" + "\n".join("  " + t for t in topics))
+    if industries:
+        parts.append("  Branże klientów (dopisz, jeśli wydarzenie dotyczy tej branży):\n"
+                     + "\n".join("  " + t for t in industries))
+    return "\n".join(parts) or "  (brak — zwróć pustą listę)"
 
 
 @dataclass
@@ -411,7 +420,7 @@ class Relevance:
 
 
 def assess_relevance(event: dict[str, Any], selected_topics: list[str], clients: list[dict[str, Any]]) -> Relevance:
-    """Trafne = tematyka w wybranych branżach LUB klient docelowy jako organizator/partner/prelegent."""
+    """Trafne = tematyka w aktywnych niszach-tematach LUB klient docelowy jako organizator/partner/prelegent."""
     active = [c for c in clients if c.get("aktywny", True)]
     in_company = find_clients(event.get("firma") or "", active)
     speakers_text = " ".join(event.get("prowadzacy") or []) + " " + (event.get("opis") or "")
@@ -476,7 +485,9 @@ class Processor:
         self.run_id = run_id
         self.now = to_warsaw(now or now_warsaw())
         self.niches = db.list_niches()  # także wyłączone — tematykę zapisujemy, trafność liczymy z aktywnych
-        self.selected_topics: list[str] = [n["nazwa"] for n in self.niches if n["aktywna"]]
+        # trafność dają tylko aktywne nisze-tematy; nisza-branża sama nie wystarcza (musi być też temat technologiczny)
+        self.selected_topics: list[str] = [n["nazwa"] for n in self.niches
+                                           if n["aktywna"] and n.get("typ", config.NICHE_TOPIC) == config.NICHE_TOPIC]
         self.all_topics: list[str] = [n["nazwa"] for n in self.niches]
         self.clients = db.list_clients(active_only=True)
         self.stats = ProcessStats()

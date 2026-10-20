@@ -82,8 +82,14 @@ ANTHROPIC_API_KEY=sk-ant-...
   (np. *płatności, BLIK, bankowość cyfrowa*). Nazwa niszy jest zapytaniem w agregatorach, a słowa kluczowe
   pomagają rozpoznać temat wydarzenia — polska odmiana się liczy („płatności” znajdzie „płatnościach”).
   Puste słowa = szukaj po samej nazwie.
-- Tabela nisz: włącz/wyłącz, zmień słowa, usuń → **💾 Zapisz zmiany w niszach**. Domyślne nisze:
-  IT, AI, Cloud, HR, Cybersecurity, Data.
+- **Typ niszy**:
+  - **Temat** (technologia: IT, AI, Cloud, HR, Cybersecurity, Data…) — wystarczy, żeby wydarzenie było trafne.
+  - **Branża klientów** (np. **Bankowość**, **Ubezpieczenia**) — radar szuka wydarzeń z tej branży, ale trafne
+    są tylko te, które dotyczą też technologii (np. „AI w likwidacji szkód” ✅, „Kredyty hipoteczne 2027” ❌).
+    Na kartach wydarzeń branże mają niebieską odznakę 🏦, a w panelu bocznym można po nich filtrować.
+- Tabela nisz: włącz/wyłącz, zmień typ i słowa, usuń → **💾 Zapisz zmiany w niszach**. Domyślne nisze:
+  tematy IT, AI, Cloud, HR, Cybersecurity, Data oraz branże **Bankowość** i **Ubezpieczenia**
+  (z gotowymi słowami kluczowymi, np. „KNF, PSD2, open banking” / „insurtech, likwidacja szkód, reasekuracja”).
 
 Po dodaniu firmy albo niszy pojawia się przycisk **„🔍 Szukaj teraz: …”**, który od razu szuka tylko dla niej.
 
@@ -98,8 +104,8 @@ Po dodaniu firmy albo niszy pojawia się przycisk **„🔍 Szukaj teraz: …”
 Zmiany w firmach i niszach obowiązują od następnego szukania. Dane startowe (`config.py → COMPANIES`,
 `TOPICS`, `DEFAULT_NICHE_KEYWORDS`) są wczytywane tylko raz — potem źródłem prawdy jest baza.
 
-**Kiedy wydarzenie jest „trafne”?** Gdy dotyczy **aktywnej niszy** **lub** jedna z Twoich firm jest
-organizatorem, partnerem albo prelegentem. Nietrafne są w bazie, ale domyślnie ukryte
+**Kiedy wydarzenie jest „trafne”?** Gdy dotyczy **aktywnej niszy-tematu** (branża sama nie wystarcza)
+**lub** jedna z Twoich firm jest organizatorem, partnerem albo prelegentem. Nietrafne są w bazie, ale domyślnie ukryte
 (przełącznik „Pokaż też nietrafne”) i nie są oceniane przez model.
 
 **Licznik „X / 10”** liczy trafne wydarzenia **znalezione w bieżącym miesiącu kalendarzowym**

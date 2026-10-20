@@ -109,6 +109,20 @@ AGGREGATORS: list[dict] = [
 
 TOPICS = ["IT", "AI", "Cloud", "HR", "Cybersecurity", "Data"]
 
+# Typy nisz: „temat” (IT, AI, Cloud…) sam czyni wydarzenie trafnym; „branża” (Bankowość, Ubezpieczenia…)
+# to branża klientów — wydarzenie z branży jest trafne tylko, jeśli dotyczy też technologii (niszy-tematu).
+NICHE_TOPIC = "temat"
+NICHE_INDUSTRY = "branża"
+NICHE_TYPES = [NICHE_TOPIC, NICHE_INDUSTRY]
+NICHE_TYPE_LABELS = {NICHE_TOPIC: "Temat (technologia)", NICHE_INDUSTRY: "Branża klientów"}
+
+DEFAULT_INDUSTRY_NICHES: dict[str, list[str]] = {
+    "Ubezpieczenia": ["ubezpieczenia", "ubezpieczeniowy", "insurtech", "towarzystwo ubezpieczeń", "likwidacja szkód",
+                      "underwriting", "reasekuracja", "Solvency", "IDD"],
+    "Bankowość": ["bankowość", "bank", "banków", "bankach", "kredyty", "open banking", "digital banking",
+                  "mobile banking", "PSD2", "KNF", "BLIK"],
+}
+
 DEFAULT_NICHE_KEYWORDS: dict[str, list[str]] = {
     "IT": ["software", "oprogramowanie", "programowanie", "devops", "transformacja cyfrowa", "cyfryzacja",
            "informatyka", "erp"],

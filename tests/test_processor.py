@@ -132,8 +132,45 @@ def test_niches_from_text_polish_inflection(text, expected):
 
 
 def test_niche_hints_for_prompt():
-    hints = niche_hints([{"nazwa": "Fintech", "slowa_kluczowe": ["fintech", "płatności"]}, {"nazwa": "Insurtech"}])
-    assert hints == "  - Fintech (płatności)\n  - Insurtech"
+    hints = niche_hints([{"nazwa": "Fintech", "slowa_kluczowe": ["fintech", "płatności"]}, {"nazwa": "Insurtech"},
+                         {"nazwa": "Bankowość", "slowa_kluczowe": ["bank"], "typ": config.NICHE_INDUSTRY}])
+    assert hints == ("  Tematy (technologie):\n    - Fintech (płatności)\n    - Insurtech\n"
+                     "  Branże klientów (dopisz, jeśli wydarzenie dotyczy tej branży):\n    - Bankowość (bank)")
+
+
+INDUSTRIES = [{"nazwa": k, "slowa_kluczowe": v, "typ": config.NICHE_INDUSTRY}
+              for k, v in config.DEFAULT_INDUSTRY_NICHES.items()]
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Cyfryzacja procesów w towarzystwach ubezpieczeniowych", ["Ubezpieczenia"]),
+        ("AI w likwidacji szkód komunikacyjnych", ["Ubezpieczenia"]),
+        ("Nowoczesna bankowość mobilna", ["Bankowość"]),
+        ("Ryzyko kredytowe w bankach spółdzielczych", ["Bankowość"]),
+        ("Open Banking i PSD2 w praktyce", ["Bankowość"]),
+        ("Digital Banking Summit", ["Bankowość"]),
+        ("Polish market entry", []),
+        ("Bankiet firmowy", []),
+    ],
+)
+def test_default_industry_keywords(text, expected):
+    assert niches_from_text(text, INDUSTRIES) == expected
+
+
+def test_industry_niche_needs_technology_topic(db):
+    llm = StubLLM([
+        ev(firma="Izba Ubezpieczeń", tytul="AI w likwidacji szkód", tematyka=["Ubezpieczenia", "AI"], prowadzacy=[],
+           link_zapisy="https://x.pl/ai-szkody"),
+        ev(firma="Bank Hipoteczny", tytul="Kredyty hipoteczne 2027", tematyka=["Bankowość"], prowadzacy=[],
+           link_zapisy="https://x.pl/kredyty"),
+    ])
+    make_proc(db, llm).process_pages([page(src=AGG_SRC)])
+    by_title = {e["tytul"]: e for e in db.list_events()}
+    assert by_title["AI w likwidacji szkód"]["trafne"] == 1
+    assert by_title["Kredyty hipoteczne 2027"]["trafne"] == 0
+    assert by_title["Kredyty hipoteczne 2027"]["tematyka"] == ["Bankowość"]  # tag zostaje (filtr w dashboardzie)
 
 
 def test_custom_niche_drives_relevance(db):

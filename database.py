@@ -114,7 +114,8 @@ CREATE TABLE IF NOT EXISTS niches (
     nazwa TEXT NOT NULL UNIQUE COLLATE NOCASE,
     slowa_kluczowe TEXT NOT NULL DEFAULT '[]',
     aktywna INTEGER NOT NULL DEFAULT 1,
-    dodana TEXT NOT NULL
+    dodana TEXT NOT NULL,
+    typ TEXT NOT NULL DEFAULT 'temat'
 );
 
 CREATE TABLE IF NOT EXISTS api_usage (
@@ -138,7 +139,12 @@ JSON_EVENT_FIELDS = ("prowadzacy", "tematyka", "zrodla")
 _SEEDED_KEY = "_seeded_clients"
 _NICHES_MIGRATED_KEY = "_niches_migrated"
 # Kolumny dodane po pierwszym wydaniu — ALTER TABLE dla istniejących baz.
-_ADDED_COLUMNS = {"runs": {"zakres": "TEXT NOT NULL DEFAULT 'pełny'"}, "events": {"title_key": "TEXT"}}
+_INDUSTRY_NICHES_KEY = "_niches_industry_v1"
+_ADDED_COLUMNS = {
+    "runs": {"zakres": "TEXT NOT NULL DEFAULT 'pełny'"},
+    "events": {"title_key": "TEXT"},
+    "niches": {"typ": "TEXT NOT NULL DEFAULT 'temat'"},
+}
 
 
 def dumps(value: Any) -> str:
@@ -201,8 +207,11 @@ class Database:
     def _migrate_niches(self) -> None:
         """Jednorazowo: nisze z dawnej listy branż (settings „branze”) albo z config.TOPICS."""
         with self.tx() as c:
-            if c.execute("SELECT 1 FROM settings WHERE klucz=?", (_NICHES_MIGRATED_KEY,)).fetchone():
-                return
+            already = c.execute("SELECT 1 FROM settings WHERE klucz=?", (_NICHES_MIGRATED_KEY,)).fetchone()
+        if already:
+            self._add_industry_niches()
+            return
+        with self.tx() as c:
             row = c.execute("SELECT wartosc FROM settings WHERE klucz=?", (config.LEGACY_SETTING_TOPICS,)).fetchone()
             selected = json.loads(row["wartosc"]) if row else list(config.TOPICS)
             names = list(dict.fromkeys(list(config.TOPICS) + list(selected)))
@@ -212,6 +221,19 @@ class Database:
                     (name, dumps(config.DEFAULT_NICHE_KEYWORDS.get(name, [])), int(name in selected), now_iso()),
                 )
             c.execute("INSERT INTO settings(klucz, wartosc) VALUES (?, 'true')", (_NICHES_MIGRATED_KEY,))
+        self._add_industry_niches()
+
+    def _add_industry_niches(self) -> None:
+        """Jednorazowo: gotowe nisze-branże (Ubezpieczenia, Bankowość). Usunięte przez użytkownika nie wracają."""
+        with self.tx() as c:
+            if c.execute("SELECT 1 FROM settings WHERE klucz=?", (_INDUSTRY_NICHES_KEY,)).fetchone():
+                return
+            for name, keywords in config.DEFAULT_INDUSTRY_NICHES.items():
+                c.execute(
+                    "INSERT OR IGNORE INTO niches(nazwa, slowa_kluczowe, aktywna, dodana, typ) VALUES (?, ?, 1, ?, ?)",
+                    (name, dumps(keywords), now_iso(), config.NICHE_INDUSTRY),
+                )
+            c.execute("INSERT INTO settings(klucz, wartosc) VALUES (?, 'true')", (_INDUSTRY_NICHES_KEY,))
 
     # --- dane startowe -----------------------------------------------------------------------
 
@@ -313,26 +335,31 @@ class Database:
             out.append(d)
         return out
 
-    def add_niche(self, nazwa: str, slowa_kluczowe: list[str] | str | None = None, aktywna: bool = True) -> int:
+    def add_niche(self, nazwa: str, slowa_kluczowe: list[str] | str | None = None, aktywna: bool = True,
+                  typ: str = config.NICHE_TOPIC) -> int:
         nazwa = nazwa.strip()
         if not nazwa:
             raise ValueError("Nazwa niszy nie może być pusta")
+        if typ not in config.NICHE_TYPES:
+            raise ValueError(f"Nieznany typ niszy: {typ}")
         try:
             with self.tx() as c:
                 cur = c.execute(
-                    "INSERT INTO niches(nazwa, slowa_kluczowe, aktywna, dodana) VALUES (?, ?, ?, ?)",
-                    (nazwa, dumps(clean_keywords(slowa_kluczowe)), int(aktywna), now_iso()),
+                    "INSERT INTO niches(nazwa, slowa_kluczowe, aktywna, dodana, typ) VALUES (?, ?, ?, ?, ?)",
+                    (nazwa, dumps(clean_keywords(slowa_kluczowe)), int(aktywna), now_iso(), typ),
                 )
                 return int(cur.lastrowid)
         except sqlite3.IntegrityError as exc:
             raise ValueError(f"Nisza „{nazwa}” już istnieje") from exc
 
     def update_niche(self, niche_id: int, **fields: Any) -> None:
-        allowed = {"nazwa", "slowa_kluczowe", "aktywna"}
+        allowed = {"nazwa", "slowa_kluczowe", "aktywna", "typ"}
         sets, vals = [], []
         for k, v in fields.items():
             if k not in allowed:
                 raise ValueError(f"Nieznane pole niszy: {k}")
+            if k == "typ" and v not in config.NICHE_TYPES:
+                raise ValueError(f"Nieznany typ niszy: {v}")
             if k == "slowa_kluczowe":
                 v = dumps(clean_keywords(v))
             elif k == "aktywna":
